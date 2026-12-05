@@ -24,6 +24,15 @@ void can_init(can_t *can)
 	snprintf(can->name, sizeof(can->name), "%s", can_device);
 }
 
+void can_close(can_t *can)
+{
+	close(can->fd);
+
+	memset(can, 0, sizeof(can_t));
+	
+	can->fd = -1;
+}
+
 static int can_socket(can_t *can)
 {
 	/* socket */
@@ -67,126 +76,104 @@ static int can_bind(can_t *can)
 	return 0;
 }
 
-static int can_write(can_t *can)
+static int can_write(can_t *can, const struct can_frame *frame)
 {	
 	int ret;
-	struct can_frame frame;
-	unsigned char data[] = {0x01, 0x02};
-	
-	memset(&frame, 0, sizeof(frame));
-
-	frame.can_id  = 0x01 | CAN_EFF_FLAG;
-	frame.can_dlc = 2;
-	//strcpy(frame.data, data);
-	memcpy(frame.data, data, sizeof(data));
 		
 	/* write */	
-	ret = write(can->fd, &frame, sizeof(frame));
+	ret = write(can->fd, frame, sizeof(*frame));
 	if(ret < 0){
 		perror("write");
 	}
-	else if(ret != sizeof(frame)){
+	else if(ret != sizeof(*frame)){
 		ret = -1;
 		perror("short write");
 	}
-	
-	/* close */
-	
+		
 	return (ret < 0)? -1 : 0;
 }
 
-static int can_read(can_t *can)
+static int can_read(can_t *can, struct can_frame *frame)
 {	
 	int ret;
-	struct can_frame frame;
 	unsigned char buf[buf_size];
 	FILE* out = stdout;
 	int n,i;
 	
 	/* read */
-	while(1)
-	{
-		ret = read(can->fd, &frame, sizeof(frame));
-		if(ret == sizeof(frame)){
-			if(frame.can_id & CAN_EFF_FLAG)
-				n = snprintf(buf, buf_size, "%08x  ", frame.can_id & CAN_EFF_MASK);
-			else
-				n = snprintf(buf, buf_size, "%08x  ", frame.can_id & CAN_SFF_MASK);
+	ret = read(can->fd, frame, sizeof(*frame));
+	if(ret < 0){
+		perror("read");
+		return -1;
+	}
+	if(ret == sizeof(*frame)){
+		if(frame->can_id & CAN_EFF_FLAG)
+			n = snprintf(buf, buf_size, "%08x  ", frame->can_id & CAN_EFF_MASK);
+		else
+			n = snprintf(buf, buf_size, "%08x  ", frame->can_id & CAN_SFF_MASK);
 
-			if(frame.can_id & CAN_RTR_FLAG){
-				snprintf(buf + n, buf_size - n, "remote frame");
-				goto flush;
-			}
-			if(frame.can_id & CAN_ERR_FLAG){
-				snprintf(buf + n, buf_size - n, "error frame");
-				goto flush;
-			}
-			
-			n += snprintf(buf + n, buf_size - n, "[%03d]  ", frame.can_dlc);
-			
-			for(i = 0; i < frame.can_dlc; i++){
-				n += snprintf(buf + n, buf_size - n, "%02x ", frame.data[i]);
-			}
-	flush:
-			fprintf(out, "%s\n", buf);
-			if(fflush(out) < 0){
-				perror("fflush");
-			}
-
+		if(frame->can_id & CAN_RTR_FLAG){
+			snprintf(buf + n, buf_size - n, "remote frame");
+			goto flush;
 		}
-		else{
-			perror("read");
+		if(frame->can_id & CAN_ERR_FLAG){
+			snprintf(buf + n, buf_size - n, "error frame");
+			goto flush;
 		}
 		
+		n += snprintf(buf + n, buf_size - n, "[%03d]  ", frame->can_dlc);
+		
+		for(i = 0; i < frame->can_dlc; i++){
+			n += snprintf(buf + n, buf_size - n, "%02x ", frame->data[i]);
+		}
+flush:
+		fprintf(out, "%s\n", buf);
+		if(fflush(out) < 0){
+			perror("fflush");
+		}
+	}
+	else {
+	    fprintf(stderr, "short read: got %d bytes, expected %zu\n",
+	            ret, sizeof(*frame));
+	    return -1;
 	}
 
-	/* 暂时永远无法执行到这,先这么用 */
-		
-	/* close */
-
-	return (ret < 0)? -1 : 0;
+	return  0;
 }
 
-int can_send(can_t *can)
-{
-	int ret = 0;
-	can_init(can);
+int can_open(can_t *can)
+{	
 	if(can_socket(can) < 0){
-		/* 后续函数里 perror 替换为日志打印错误，并删除这里的重复打印 */
+		/* 后续函数里 perror 替换为日志打印错误 */
 		fprintf(stderr, "%s", "can socket error\n");
-		ret = -1;
+		return -1;
 	}
 	if(can_bind(can) < 0){
 		fprintf(stderr, "%s", "can bind error\n");
-		ret = -1;
+		return -1;
 	}
+	return 0;
+}
 
-	/* 当前向固定对象发送固定长度的固定值 */
-	/* 后续 write 函数新增一个参数，用来衡量发送帧数量以及对应的 id、length、data */
-	if(can_write(can) < 0){
+int can_send_frame(can_t *can, const struct can_frame *frame)
+{
+	int ret = 0;
+
+	if(can_write(can, frame) < 0){
 		fprintf(stderr, "%s", "can write error\n");
 		ret = -1;
 	}
 	return ret;
 }
 
-int can_recv(can_t *can)
+int can_recv_frame(can_t *can, struct can_frame *frame)
 {
 	int ret = 0;
-	can_init(can);
-	if(can_socket(can) < 0){
-		fprintf(stderr, "%s", "can socket error\n");
-		ret = -1;
-	}
-	if(can_bind(can) < 0){
-		fprintf(stderr, "%s", "can bind error\n");
+
+	if(can_read(can, frame) < 0){
+		fprintf(stderr, "%s", "can read error\n");
 		ret = -1;
 	}
 
-	/* 当前没有处理循环退出条件 */
-	if(can_read(can) < 0){
-		fprintf(stderr, "%s", "can write error\n");
-		ret = -1;
-	}
 	return ret;
 }
