@@ -1,21 +1,39 @@
 # 机器人关节控制平台
 
-当前版本在 RK3588 开发板与 PC 的 USB-CAN 转接器之间验证 SocketCAN 双向通信。`src/` 存放 CAN 收发实现，`include/` 存放头文件，`tests/` 存放两个上板测试程序。
+RK3588 通过 Linux SocketCAN 与关节驱动器通信。当前已在 ATK-DLRK3588B 上使用 `can-utils` 和自写收发程序直接查询 Y57 电机状态。板端程序分别负责发送和接收，下一步将在同一进程内完成请求、应答匹配、超时处理和状态解析。
+
+## 实机验证进度
+
+| 链路 | 实测结果 |
+| --- | --- |
+| RK3588 ↔ PC（ZDT_CANable 1.0） | 1 Mbit/s 下完成双向收发 |
+| PC ↔ Y57_V3.0 | 读取状态和版本，使用厂家 X 上位机完成 8° 相对运动，电机转动且屏幕角度相应变化 |
+| RK3588 ↔ Y57_V3.0 | 500 kbit/s 下发送 `3A 6B`，收到状态回复 |
+
+本次使用 57-76 长款步进电机（2 N·m）。驱动器屏幕确认运行 X 固件，设备地址为 `1`，校验字节为 `0x6B`。下文的 Y57 示例均为只读查询。
+
+## 代码入口
+
+| 文件 | 用途 |
+| --- | --- |
+| [include/can.h](include/can.h)、[src/can.c](src/can.c) | 管理 SocketCAN 套接字，在 `can0` 上收发经典 CAN 帧 |
+| [tests/test_can_send.c](tests/test_can_send.c) | 从命令行解析帧参数，发送一帧后退出 |
+| [tests/test_can_recv.c](tests/test_can_recv.c) | 阻塞接收并逐帧打印，按 `Ctrl+C` 退出 |
 
 ## 编译
 
-在 Ubuntu 虚拟机中打开项目根目录，先按厂商说明加载已验证的交叉编译工具链，再执行：
+在 Ubuntu 虚拟机的项目根目录执行以下命令。Makefile 默认从 `/home/alientek/rk3588/toolchain-6.12` 查找交叉编译器和 sysroot。
 
 ```sh
 make clean
-make CC=aarch64-buildroot-linux-gnu-gcc
+make
 ```
 
-如果你的安装包使用不同的编译器命令，请替换 `CC` 的值。生成的程序位于 `build/`。
+若同一工具链安装在其他目录，将第二条命令换成 `make TOOLCHAIN_DIR=/实际安装路径`。该目录应包含 `bin/aarch64-buildroot-linux-gnu-gcc` 和 `aarch64-buildroot-linux-gnu/sysroot`。
 
-## 上板验证
+## 部署到 RK3588
 
-沿用已经跑通的板端 `can0` 和 USB-CAN 配置。两端使用相同的波特率，PC 上位机应能接收扩展帧。
+在能通过 ADB 连接开发板的主机上执行以下命令。
 
 ```sh
 adb push build/test_can_send /tmp/test_can_send
@@ -23,5 +41,49 @@ adb push build/test_can_recv /tmp/test_can_recv
 adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv'
 ```
 
-1. 执行 `adb shell /tmp/test_can_send`。程序发送一帧后退出，PC 上位机应显示扩展帧 ID `0x00000001`，数据 `01 02`。
-2. 执行 `adb shell /tmp/test_can_recv`，让 PC 上位机发送一帧。板端终端应显示对应的 ID 和数据，验证后按 `Ctrl+C` 结束。
+## 在板端读取 Y57 状态
+
+确认开发板与驱动器的 CAN_H、CAN_L 对应连接，终端电阻已配置。以下命令在板端执行，可通过 `adb shell` 进入。使用具有网络配置权限的账户，先将 `can0` 设为这台 Y57 的实测速率。
+
+```sh
+ip link set can0 down
+ip link set can0 type can bitrate 500000
+ip link set can0 up
+ip -details link show can0
+```
+
+打开两个板端终端，先在终端 1 启动接收，再在终端 2 发送一次。任选一行即可复现实验。
+
+| 工具 | 终端 1 接收 | 终端 2 发送 |
+| --- | --- | --- |
+| 项目测试程序 | `/tmp/test_can_recv` | `/tmp/test_can_send 100 1 2 3A 6B` |
+| can-utils | `candump can0` | `cansend can0 00000100#3A6B` |
+
+设备地址 `1` 对应这条单帧请求的扩展 ID `0x00000100`。项目接收程序的输出示例如下。
+
+```text
+00000100  [002]  3a 6b
+00000100  [003]  3a 03 6b
+```
+
+第一行是本机发出的请求，第二行是驱动器回复。验收时检查是否收到同一 ID、长度为 3 的 `3A XX 6B`。中间的状态字节随电机状态变化，示例中的 `03` 表示已使能且已到位。若只看到两字节请求，仍需排查回包。
+
+## 发送程序用法
+
+```text
+test_can_send <ID> <帧类型> <DLC> [数据字节...]
+```
+
+| 参数 | 格式 |
+| --- | --- |
+| ID | 十六进制，标准帧上限 `7FF`，扩展帧上限 `1FFFFFFF` |
+| 帧类型 | `0` 为标准帧，`1` 为扩展帧 |
+| DLC | 十进制，范围 0～8 |
+| 数据字节 | 每个字节为十六进制 `00`～`FF`，以空格分隔，数量必须等于 DLC |
+
+### 与 PC 双向测试
+
+仅连接开发板和 PC 的 USB-CAN 适配器时，将上述配置命令中的速率换为 `1000000`，PC 端也设为 1 Mbit/s。
+
+1. 板端执行 `/tmp/test_can_send 1 1 2 01 02`，PC 应收到扩展帧 `0x00000001`，数据为 `01 02`。
+2. 板端执行 `/tmp/test_can_recv`，从 PC 连续发送多帧，核对板端打印的 ID、长度和数据。
