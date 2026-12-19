@@ -96,7 +96,7 @@ static int can_write(can_t *can, const struct can_frame *frame)
 static int can_read(can_t *can, struct can_frame *frame)
 {	
 	int ret;
-	unsigned char buf[buf_size];
+	char buf[buf_size];
 	FILE* out = stdout;
 	int n,i;
 	

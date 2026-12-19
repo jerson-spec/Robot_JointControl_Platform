@@ -1,5 +1,14 @@
-CPPFLAGS += -Iinclude
+# ---- 交叉编译工具链 ----
+TOOLCHAIN_DIR ?= /home/alientek/rk3588/toolchain-6.12
+CROSS_COMPILE := $(TOOLCHAIN_DIR)/bin/aarch64-buildroot-linux-gnu-
+CC := $(CROSS_COMPILE)gcc
+
+# 如果工具链被移动过位置，sysroot 路径可能失效，需要显式指定
+SYSROOT := $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-gnu/sysroot
+
 CFLAGS ?= -O2 -Wall
+CFLAGS += --sysroot=$(SYSROOT)
+CPPFLAGS += -Iinclude
 
 BUILD_DIR := build
 CAN_SRC := src/can.c
