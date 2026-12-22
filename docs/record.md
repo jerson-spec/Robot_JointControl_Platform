@@ -20,5 +20,65 @@
 
 
 
-  
+# [ motor status query with response validation and timeout handling ] ——26_12_22
 
+- 手写电机状态查询程序，其中“初始化 CAN 设备”、“socket 和 bind”、“发送字节数据”等流程可直接复用上面的代码，之后就到“poll 接收数据”的处理，设置超时时间并判断接收数据、解析接收数据（这一块查手册知道对应我们发送的 3A 6B 两字节数据电机会回包的数据的格式及其含义，之后根据这个信息解包、 printf 打印电机参数信息）。这部分我先按自己常规的理解写出常规 poll 的程序，之后交由 ai 审查改进，一些语法错误和没注意到的地方，这里忽略不讲，除此之外：一是多电机时 poll 到数据后判断设备 id poll 到的设备 id 未必等于我们发送目标电机的 id，那这种情况下直接当作失败来处理并不合适：因为可能随后就能等到真正目标电机的 id，于是需要增加 poll 剩余时间的处理：poll 到不同设备，continue 跳出去，在剩余 poll 时间内继续等待设备回包直到 id 吻合，逻辑如下：
+
+  <img src="D:\Desktop\.hidden\WorkSpace\ChatGPT\Robot_JointControl_Platform\docs\pic\motor_status_poll_structure.png" alt="image-20261222201452531" style="zoom: 50%;" />
+
+- 在一些细节方面，经 ai 审查后也对应修改过来：例如截止时间，剩余时间的计算方式（对于截止时间，把他固定下来不要动，之后对剩余时间作处理判断、判断出超时时机）、以上两个时间对应是浮点数，poll 函数中参数对应是整数，二者不一致需要做一个类型转换并增加“向上取整”的处理、fds.revents 在 &  POLLIN 之前先判断一下 & POLLERR | POLLHUP | POLLNVAL 这些错误情况，没问题再继续往下走、rx_frame.can_id，rx.can_dlc，rx.data[0]（功能码）, rx.data[2] （校验字节)  这些处理中：一是 can_id 判断失败后仍可能继续往下执行，二是各项判断判断失败后直接走 goto 提前结束一次查询，都不合适，调整为 continue 跳出去再重新执行、poll ret < 0 没有处理` if (errno == EINTR) continue; ` 的情况、clock_gettime 没检查返回值等；
+
+- 总的来说正确设计并校准完一些细节错误后程序能正确运行，分别在三种情况下产生对应的三种结果：`./test_motor_status 100 1` （正确发送、回复）（结果：
+
+  ```
+  00000100  [003]  3a 03 6b
+  Enabled         : 1
+  Reached         : 1
+  Stalled         : 0
+  Stall protected : 0
+  ```
+
+  ）、`time ./test_motor_status 200 1`（发送目标不匹配、无目标回复）（结果：约 500 ms 后超时退出，打印：
+
+  ```
+  Timeout!
+  
+  real    0m0.505s
+  user    0m0.001s
+  sys     0m0.003s
+  root@ATK-DLRK3588:/robot_platform# echo $?
+  255											#255 表示 -1，这里的含义见 obsidian；
+  ```
+
+  ）、无关帧干扰（利用 Linux SocketCAN 本地回环的特性（具体见 obsidian）在一个终端:
+  ```
+  while sleep 0.02; do
+      ./test_can_send 200 1 3 1F 03 6B || break	#shell 命令解释见 obsidian；
+  done
+  ```
+
+  ，另一个终端：
+  ```
+  time ./test_motor_status 200 1
+  echo $?
+  ```
+
+  ）（结果：忽略无关帧，总超时仍约为 500 ms，在此期间:
+
+  - 持续收到 `1F 03 6B`。
+
+  - 持续提示 `rx frame data0(1f) error`。
+
+  - 不打印四个电机状态。
+
+  - 约 500 ms 后超时退出，返回 `255`。
+
+  )；
+  
+  code -> git:
+  
+  ```
+   Add motor status query with response validation and timeout handling
+  ```
+  
+  
