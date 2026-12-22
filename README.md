@@ -1,6 +1,6 @@
 # 机器人关节控制平台
 
-RK3588 通过 Linux SocketCAN 与关节驱动器通信。当前已在 ATK-DLRK3588B 上使用 `can-utils` 和自写收发程序直接查询 Y57 电机状态。板端程序分别负责发送和接收，下一步将在同一进程内完成请求、应答匹配、超时处理和状态解析。
+RK3588 通过 Linux SocketCAN 与关节驱动器通信。ATK-DLRK3588B 已用单个进程读到 Y57 电机状态，解析出使能、到位、堵转和堵转保护四个标志。查询空闲地址时，程序在 505 ms 后超时退出，退出码为 `255`。持续收到无关帧时的超时行为仍待验证。详见 [M2 状态查询实测](docs/m2_motor_status.md) 和 [开发记录](docs/record.md)。
 
 ## 实机验证进度
 
@@ -8,7 +8,7 @@ RK3588 通过 Linux SocketCAN 与关节驱动器通信。当前已在 ATK-DLRK35
 | --- | --- |
 | RK3588 ↔ PC（ZDT_CANable 1.0） | 1 Mbit/s 下完成双向收发 |
 | PC ↔ Y57_V3.0 | 读取状态和版本，使用厂家 X 上位机完成 8° 相对运动，电机转动且屏幕角度相应变化 |
-| RK3588 ↔ Y57_V3.0 | 500 kbit/s 下发送 `3A 6B`，收到状态回复 |
+| RK3588 ↔ Y57_V3.0 | 500 kbit/s 下用 `can-utils`、独立收发程序和单进程查询程序验证 `3A 6B` 请求，实测回复 `3A 03 6B` |
 
 本次使用 57-76 长款步进电机（2 N·m）。驱动器屏幕确认运行 X 固件，设备地址为 `1`，校验字节为 `0x6B`。下文的 Y57 示例均为只读查询。
 
@@ -19,6 +19,7 @@ RK3588 通过 Linux SocketCAN 与关节驱动器通信。当前已在 ATK-DLRK35
 | [include/can.h](include/can.h)、[src/can.c](src/can.c) | 管理 SocketCAN 套接字，在 `can0` 上收发经典 CAN 帧 |
 | [tests/test_can_send.c](tests/test_can_send.c) | 从命令行解析帧参数，发送一帧后退出 |
 | [tests/test_can_recv.c](tests/test_can_recv.c) | 阻塞接收并逐帧打印，按 `Ctrl+C` 退出 |
+| [tests/test_motor_status.c](tests/test_motor_status.c) | 发送一次状态查询，匹配回复并解析状态，等待预算为 500 ms |
 
 ## 编译
 
@@ -38,7 +39,8 @@ make
 ```sh
 adb push build/test_can_send /tmp/test_can_send
 adb push build/test_can_recv /tmp/test_can_recv
-adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv'
+adb push build/test_motor_status /tmp/test_motor_status
+adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv /tmp/test_motor_status'
 ```
 
 ## 在板端读取 Y57 状态
@@ -51,6 +53,29 @@ ip link set can0 type can bitrate 500000
 ip link set can0 up
 ip -details link show can0
 ```
+
+### 单进程查询
+
+在一个板端终端中执行以下命令。第一个参数 `100` 是十六进制 CAN ID，设备地址 `1` 左移 8 位得到 `0x100`。第二个参数 `1` 选择扩展帧。
+
+```sh
+/tmp/test_motor_status 100 1
+echo $?
+```
+
+一次实测的查询输出如下。程序成功时退出码应为 `0`，超时或通信出错时应为非零。
+
+```text
+00000100  [003]  3a 03 6b
+Enabled         : 1
+Reached         : 1
+Stalled         : 0
+Stall protected : 0
+```
+
+状态字节随电机状态变化。接收模块会打印收到的原始帧，匹配到目标扩展 ID、长度 3、数据 `3A XX 6B` 后才输出四个标志。若总线上只有地址 1 的驱动器，可用 `time /tmp/test_motor_status 200 1` 查询空闲地址 2，检查是否约 500 ms 后超时退出。
+
+### 分开收发，核对原始帧
 
 打开两个板端终端，先在终端 1 启动接收，再在终端 2 发送一次。任选一行即可复现实验。
 
