@@ -11,11 +11,16 @@ CFLAGS += --sysroot=$(SYSROOT)
 CPPFLAGS += -Iinclude
 
 BUILD_DIR := build
+
 CAN_SRC := src/can.c
 CAN_HDR := include/can.h
 
+PROTOCOL_SRC := src/motor_protocol.c
+PROTOCOL_HDR := include/motor_protocol.h
+
 .PHONY: all clean
-all: $(BUILD_DIR)/test_can_send $(BUILD_DIR)/test_can_recv $(BUILD_DIR)/test_motor_status
+all: $(BUILD_DIR)/test_can_send $(BUILD_DIR)/test_can_recv \
+$(BUILD_DIR)/test_motor_status $(BUILD_DIR)/test_motor_position
 
 $(BUILD_DIR)/test_can_send: tests/test_can_send.c $(CAN_SRC) $(CAN_HDR) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CAN_SRC) $(LDLIBS)
@@ -25,6 +30,10 @@ $(BUILD_DIR)/test_can_recv: tests/test_can_recv.c $(CAN_SRC) $(CAN_HDR) | $(BUIL
 	
 $(BUILD_DIR)/test_motor_status: tests/test_motor_status.c $(CAN_SRC) $(CAN_HDR) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CAN_SRC) $(LDLIBS)
+	
+$(BUILD_DIR)/test_motor_position: tests/test_motor_position.c \
+    $(CAN_SRC) $(CAN_HDR) $(PROTOCOL_SRC) $(PROTOCOL_HDR) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CAN_SRC) $(PROTOCOL_SRC) $(LDLIBS)
 	
 $(BUILD_DIR):
 	mkdir -p $@
