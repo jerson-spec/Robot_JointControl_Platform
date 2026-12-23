@@ -1,0 +1,80 @@
+#include <errno.h>
+#include <poll.h>
+#include <stdio.h>
+#include <time.h>
+
+#include "motor_protocol.h"
+#include "motor_query.h"
+
+#define QUERY_TIMEOUT_MS 500
+#define NS_PER_MS 1000000LL
+
+static int64_t monotonic_ns(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) {
+        perror("clock_gettime");
+        return -1;
+    }
+    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+int motor_query(can_t *can, canid_t id, uint8_t command,
+                motor_reply_fn parse_reply, void *result)
+{
+    if (!can || can->fd < 0 || !parse_reply || !result)
+        return -1;
+
+    const struct can_frame tx = {
+        .can_id = id,
+        .can_dlc = 2,
+        .data = {command, MOTOR_CHECK_BYTE},
+    };
+    if (can_send_frame(can, &tx) < 0)
+        return -1;
+
+    /* 每次查询只发送一次。无关帧、无效回复和信号中断共用这个截止时间。 */
+    int64_t start = monotonic_ns();
+    if (start < 0)
+        return -1;
+    const int64_t deadline = start + QUERY_TIMEOUT_MS * NS_PER_MS;
+    struct pollfd fds = {.fd = can->fd, .events = POLLIN};
+
+    for (;;) {
+        int64_t now = monotonic_ns();
+        if (now < 0)
+            return -1;
+        int64_t left = deadline - now;
+        if (left <= 0) {
+            fprintf(stderr, "Timeout!\n");
+            return -1;
+        }
+
+        /* poll 的毫秒参数向上取整，返回 0 时以单调时钟为准。 */
+        int wait_ms = (int)((left + NS_PER_MS - 1) / NS_PER_MS);
+        int ready = poll(&fds, 1, wait_ms);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            perror("poll");
+            return -1;
+        }
+        if (ready == 0)
+            continue;
+        if ((fds.revents & (POLLERR | POLLHUP | POLLNVAL)) || !(fds.revents & POLLIN)) {
+            fprintf(stderr, "CAN poll error: 0x%x\n", fds.revents);
+            return -1;
+        }
+
+        struct can_frame rx;
+        if (can_recv_frame(can, &rx) < 0)
+            return -1;
+        if (rx.can_id != tx.can_id) {
+            fprintf(stderr, "rx frame id: %x != tx frame id: %x\n", rx.can_id, tx.can_id);
+            continue;
+        }
+
+        if (parse_reply(rx.data, rx.can_dlc, result) == 0)
+            return 0;
+    }
+}

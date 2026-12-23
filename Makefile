@@ -15,26 +15,38 @@ BUILD_DIR := build
 CAN_SRC := src/can.c
 CAN_HDR := include/can.h
 
-PROTOCOL_SRC := src/motor_protocol.c
-PROTOCOL_HDR := include/motor_protocol.h
+QUERY_SRC := src/motor_query.c src/motor_protocol.c tests/motor_query_cli.c
+QUERY_HDR := include/motor_query.h include/motor_protocol.h tests/motor_query_cli.h
+QUERIES := test_motor_status test_motor_position
+QUERY_BINS := $(addprefix $(BUILD_DIR)/,$(QUERIES))
 
-.PHONY: all clean
-all: $(BUILD_DIR)/test_can_send $(BUILD_DIR)/test_can_recv \
-$(BUILD_DIR)/test_motor_status $(BUILD_DIR)/test_motor_position
+.PHONY: all clean check
+all: $(BUILD_DIR)/test_can_send $(BUILD_DIR)/test_can_recv $(QUERY_BINS)
 
 $(BUILD_DIR)/test_can_send: tests/test_can_send.c $(CAN_SRC) $(CAN_HDR) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CAN_SRC) $(LDLIBS)
 
 $(BUILD_DIR)/test_can_recv: tests/test_can_recv.c $(CAN_SRC) $(CAN_HDR) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CAN_SRC) $(LDLIBS)
-	
-$(BUILD_DIR)/test_motor_status: tests/test_motor_status.c $(CAN_SRC) $(CAN_HDR) | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CAN_SRC) $(LDLIBS)
-	
-$(BUILD_DIR)/test_motor_position: tests/test_motor_position.c \
-    $(CAN_SRC) $(CAN_HDR) $(PROTOCOL_SRC) $(PROTOCOL_HDR) | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CAN_SRC) $(PROTOCOL_SRC) $(LDLIBS)
-	
+
+$(QUERY_BINS): $(BUILD_DIR)/%: tests/%.c $(CAN_SRC) $(CAN_HDR) $(QUERY_SRC) $(QUERY_HDR) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
+
+# Ubuntu 本机回归测试，替换 CAN 收发、poll 和时钟，不使用板端工具链。
+HOSTCC ?= cc
+HOST_DIR := $(BUILD_DIR)/host
+HOST_QUERIES := $(addprefix $(HOST_DIR)/,$(QUERIES))
+
+check: $(HOST_QUERIES)
+	python3 tests/check_queries.py $(HOST_QUERIES)
+
+$(HOST_QUERIES): $(HOST_DIR)/%: tests/%.c tests/query_fixture.c $(CAN_HDR) $(QUERY_SRC) $(QUERY_HDR) | $(HOST_DIR)
+	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g \
+	    -Dpoll=query_test_poll -Dclock_gettime=query_test_clock -o $@ $(filter %.c,$^)
+
+$(HOST_DIR):
+	mkdir -p $@
+
 $(BUILD_DIR):
 	mkdir -p $@
 
