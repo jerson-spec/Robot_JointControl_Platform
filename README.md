@@ -1,6 +1,6 @@
 # 机器人关节控制平台
 
-RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查询已通过正常应答、空闲地址无应答和持续收到错误功能码三项测试。实时位置查询已读到与屏幕一致的 `0.0°`，非零角度尚待实机核对。
+RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查询已通过正常应答、空闲地址无应答和持续收到错误功能码三项测试。位置查询已读到驱动器返回的 `0.0°`。在板端回环测试中，程序跳过 6 字节短帧，随后从 7 字节模拟回复中解析出 `-29.1°`。真实非零角度仍待实机核对。
 
 实验记录见 [M2 状态查询与本地回环](docs/m2_motor_status.md)、[M2 实时位置查询](docs/m2_motor_position.md) 和 [开发记录](docs/record.md)。
 
@@ -10,7 +10,8 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查
 | --- | --- |
 | RK3588 ↔ PC（ZDT_CANable 1.0） | 1 Mbit/s 下完成双向收发 |
 | PC ↔ Y57_V3.0 | 读取状态和版本，使用厂家 X 上位机完成 8° 相对运动，电机转动且屏幕角度相应变化 |
-| RK3588 ↔ Y57_V3.0 | 500 kbit/s 下用 `can-utils`、独立收发程序和单进程查询程序验证 `3A 6B` 请求，实测回复 `3A 03 6B` |
+| RK3588 ↔ Y57_V3.0 | 500 kbit/s 下查询状态收到 `3A 03 6B`，查询实时位置收到 `36 00 00 00 00 00 6B` |
+| RK3588 板端双进程回环 | 状态查询在持续干扰下按时超时。位置查询拒绝短帧后继续等待，接受下一帧并只输出一次角度 |
 
 本次使用 57-76 长款步进电机（2 N·m）。驱动器屏幕确认运行 X 固件，设备地址为 `1`，校验字节为 `0x6B`。下文的 Y57 示例均为只读查询。
 
@@ -22,6 +23,9 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查
 | [tests/test_can_send.c](tests/test_can_send.c) | 从命令行解析帧参数，发送一帧后退出 |
 | [tests/test_can_recv.c](tests/test_can_recv.c) | 阻塞接收并逐帧打印，按 `Ctrl+C` 退出 |
 | [tests/test_motor_status.c](tests/test_motor_status.c) | 发送一次状态查询，匹配回复并解析状态，等待预算为 500 ms |
+| [tests/test_motor_position.c](tests/test_motor_position.c) | 单进程发送 `36 6B`，按实际帧长解析位置，等待预算为 500 ms |
+| [include/motor_protocol.h](include/motor_protocol.h)、[src/motor_protocol.c](src/motor_protocol.c) | 校验位置回复并将 X 固件的位置值换算为角度 |
+| [tests/test_motor_position_parse.c](tests/test_motor_position_parse.c) | Ubuntu 本机离线解析样例，编译方法见 [位置查询记录](docs/m2_motor_position.md) |
 
 ## 编译
 
@@ -42,10 +46,11 @@ make
 adb push build/test_can_send /tmp/test_can_send
 adb push build/test_can_recv /tmp/test_can_recv
 adb push build/test_motor_status /tmp/test_motor_status
-adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv /tmp/test_motor_status'
+adb push build/test_motor_position /tmp/test_motor_position
+adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv /tmp/test_motor_status /tmp/test_motor_position'
 ```
 
-## 在板端读取 Y57 状态
+## 在板端读取 Y57 状态和实时位置
 
 确认开发板与驱动器的 CAN_H、CAN_L 对应连接，终端电阻已配置。以下命令在板端执行，可通过 `adb shell` 进入。使用具有网络配置权限的账户，先将 `can0` 设为这台 Y57 的实测速率。
 
@@ -56,7 +61,7 @@ ip link set can0 up
 ip -details link show can0
 ```
 
-### 单进程查询
+### 单进程查询状态
 
 在一个板端终端中执行以下命令。第一个参数 `100` 是十六进制 CAN ID，设备地址 `1` 左移 8 位得到 `0x100`。第二个参数 `1` 选择扩展帧。
 
@@ -77,7 +82,16 @@ Stall protected : 0
 
 状态字节随电机状态变化。接收模块会打印收到的原始帧，匹配到目标扩展 ID、长度 3、数据 `3A XX 6B` 后才输出四个标志。若总线上只有地址 1 的驱动器，可用 `time /tmp/test_motor_status 200 1` 查询空闲地址 2，检查是否约 500 ms 后超时退出。
 
-### 分开收发，核对原始帧
+### 单进程查询实时位置
+
+```sh
+/tmp/test_motor_position 100 1
+echo $?
+```
+
+一次零位实测收到 `36 00 00 00 00 00 6B`，输出 `ret = 0` 和 `angle = 0.0°`，进程退出码为 `0`。`ret` 表示当前帧的解析结果。若收到同 ID 的无效帧，程序会继续等待，只有解析成功才打印角度。详见 [位置查询实测与长度错误排查](docs/m2_motor_position.md)。
+
+### 分开收发，核对状态原始帧
 
 打开两个板端终端，先在终端 1 启动接收，再在终端 2 发送一次。任选一行即可复现实验。
 
