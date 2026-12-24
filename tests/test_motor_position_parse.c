@@ -24,5 +24,9 @@ int main(void)
     printf("ret   = %d\n", ret);
     printf("angle = %.1f°\n", angle);
 
+    if (ret != 0 || angle != -29.1) {
+        fprintf(stderr, "Expected -29.1 degrees from the position sample\n");
+        return 1;
+    }
     return 0;
 }

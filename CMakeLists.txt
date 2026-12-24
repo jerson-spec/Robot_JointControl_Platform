@@ -1,0 +1,67 @@
+cmake_minimum_required(VERSION 3.16)
+project(Robot_JointControl_Platform LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(MSVC)
+    add_compile_options(/utf-8 /W4)
+else()
+    add_compile_options(-Wall -Wextra -Wshadow)
+endif()
+
+add_library(motor_protocol STATIC src/motor_protocol.c)
+target_include_directories(motor_protocol PUBLIC include)
+
+if(CMAKE_CROSSCOMPILING)
+    # 板端只链接真实 SocketCAN，避免将测试替身打进部署程序。
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+        message(FATAL_ERROR "Use cmake/rk3588-toolchain.cmake for the RK3588 build")
+    endif()
+    add_library(can_transport STATIC src/can.c)
+    target_include_directories(can_transport PUBLIC include)
+    foreach(tool IN ITEMS test_can_send test_can_recv)
+        add_executable(${tool} tests/${tool}.c)
+        target_link_libraries(${tool} PRIVATE can_transport)
+    endforeach()
+else()
+    enable_testing()
+    add_executable(test_motor_position_parse tests/test_motor_position_parse.c)
+    target_link_libraries(test_motor_position_parse PRIVATE motor_protocol)
+    add_test(NAME position_parse COMMAND test_motor_position_parse)
+
+    # 本机模拟查询仍依赖 Linux CAN 和 poll 的类型定义。
+    include(CheckIncludeFiles)
+    check_include_files("linux/can.h;poll.h" HAVE_QUERY_HEADERS)
+    if(NOT HAVE_QUERY_HEADERS)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            message(FATAL_ERROR "Install Linux development headers for linux/can.h and poll.h")
+        endif()
+        message(STATUS "Linux headers unavailable: building only the position parser test")
+        return()
+    endif()
+    find_package(Python3 3.7 REQUIRED COMPONENTS Interpreter)
+    add_library(can_transport STATIC tests/query_fixture.c)
+    target_include_directories(can_transport PUBLIC include)
+    target_compile_definitions(can_transport PUBLIC
+        poll=query_test_poll clock_gettime=query_test_clock)
+endif()
+
+# 本机和板端编译同一套查询逻辑，收发实现由上面的构建分支决定。
+add_library(motor_query STATIC src/motor_query.c)
+target_link_libraries(motor_query PUBLIC motor_protocol can_transport)
+
+add_library(motor_query_cli STATIC tests/motor_query_cli.c)
+target_link_libraries(motor_query_cli PUBLIC motor_query)
+
+foreach(tool IN ITEMS test_motor_status test_motor_position)
+    add_executable(${tool} tests/${tool}.c)
+    target_link_libraries(${tool} PRIVATE motor_query_cli)
+endforeach()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME query_regression
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_queries.py"
+                $<TARGET_FILE:test_motor_status> $<TARGET_FILE:test_motor_position>)
+endif()

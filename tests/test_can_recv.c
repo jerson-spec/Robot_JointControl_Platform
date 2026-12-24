@@ -4,6 +4,8 @@
 
 int main(int argc,char**argv)
 {
+	(void)argc;
+	(void)argv;
 	can_t can;
 	struct can_frame frame;
 	

@@ -1,0 +1,19 @@
+# 与已通过板端回归的 Makefile 使用相同的 Buildroot 工具链。
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+
+set(TOOLCHAIN_DIR "/home/alientek/rk3588/toolchain-6.12"
+    CACHE PATH "RK3588 Buildroot toolchain root")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES TOOLCHAIN_DIR)
+
+set(CMAKE_C_COMPILER "${TOOLCHAIN_DIR}/bin/aarch64-buildroot-linux-gnu-gcc")
+set(CMAKE_SYSROOT "${TOOLCHAIN_DIR}/aarch64-buildroot-linux-gnu/sysroot")
+if(NOT EXISTS "${CMAKE_C_COMPILER}" OR NOT IS_DIRECTORY "${CMAKE_SYSROOT}")
+    message(FATAL_ERROR "Missing RK3588 GCC or sysroot in ${TOOLCHAIN_DIR}. Set -DTOOLCHAIN_DIR=/path/to/toolchain")
+endif()
+
+set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
