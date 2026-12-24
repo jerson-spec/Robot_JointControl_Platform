@@ -30,7 +30,7 @@
 
 - 总的来说正确设计并校准完一些细节错误后程序能正确运行，分别在三种情况下产生对应的三种结果：`./test_motor_status 100 1` （正确发送、回复）（结果：
 
-  ```
+  ```bash
   00000100  [003]  3a 03 6b
   Enabled         : 1
   Reached         : 1
@@ -40,7 +40,7 @@
 
   ）、`time ./test_motor_status 200 1`（发送目标不匹配、无目标回复）（结果：约 500 ms 后超时退出，打印：
 
-  ```
+  ```bash
   Timeout!
   
   real    0m0.505s
@@ -51,14 +51,14 @@
   ```
 
   ）、无关帧干扰（利用 Linux SocketCAN 本地回环的特性（具体见 obsidian）在一个终端:
-  ```
+  ```bash
   while sleep 0.02; do
       ./test_can_send 200 1 3 1F 03 6B || break	#shell 命令解释见 obsidian；
   done
   ```
 
   ，另一个终端：
-  ```
+  ```bash
   time ./test_motor_status 200 1
   echo $?
   ```
@@ -80,5 +80,204 @@
   ```
    Add motor status query with response validation and timeout handling
   ```
+
+
+
+#  [ real-time position query and angle parsing ]——26_12_23
+
+- 电机状态查询程序做完后，下一步到电机位置查询程序，先用 cansend 简单实验了一下，发送 0x36, 0x6B，candump 收到结果 36 00 00 00 00 00 6b，解析出来结果是 0 °（36 是功能码，接下来 00/01 表示正负号，接下来四组表示数据，算出来除以 10 换算成角度值，最后 6B 校验码，具体见手册 73 页），电机屏幕也显示 0,0,0rpm，即当前电机位置位于 0 ，接下来我的想法是再引一根线接 PC 和电机，上位机控制电机转到别的角度，这样写的程序再测，测到多种情况。但 ai 推荐的是可以先不用接线，先写位置解析的程序 test_motor_position_parse.c，再 Vm 上离线测试，重点看不同数据情况解析是否正确，正确了再直接接入真实 test_motor_position 函数应用到实际电机测试，不用想也只能测到 0 这一种情况，其余的真机测试留到之后再做，当前先不动接线引入不必要的麻烦；
+
+- 位置解析程序按照一定的设计结构来写，比较简单：
+  ```
+  1. 检查 data 和 angle 是否为空指针
+  2. 检查 len 是否等于 7
+  3. 检查功能码是否为 0x36
+  4. 检查校验字节是否为 0x6B
+  5. 检查符号是否为 0x00 或 0x01
+  6. 将四字节拼接为 uint32_t
+  7. 除以 10.0
+  8. 根据符号决定正负
+  9. 写入 angle 指向的变量
+  10. 返回成功
+  ```
+
+  写完后交给 ai 审查完善一些细节问题，这里不赘述，之后再添加 main 函数简单测试一下，结果符合预期： 0x36, 0x01, 0x00, 0x00, 0x01, 0x23, 0x6B -> -29.1；
+
+- 解析函数和简单测试程序通过后，接下来接入真机测试 test_motor_position.c 中，这部分 can 初始化、socket、发送数据、poll 等待（包括超时处理）、can 接收、判断 id 等逻辑均与之前的 test_motor_status.c 程序中的实现一致，仅最后读到数据解析、打印的部分存在区别，这里把上面实现的 test_motor_position_parse.c 文件中数据解析的函数拿过来直接用，再打印、break，即可；—— status 和 position 测试程序中存在如此多的代码重复，之后还会再增加，再重复，于是重构就显得十分必要了，另外程序数量增多、情况增多（离线 Vm 上用、板子上用），CMakelists 也比较适合引入了；
+
+- 接入真机测试后上机运行：
+
+  ```bash
+  00000100  [007]  36 00 00 00 00 00 6b
+  len(8) error!, expected: 7
+  ```
+
+  这是之前离线测试中没有出现的，问题就在于：
+
+  ```c
+  int ret = parse_motor_position(
+      (const uint8_t*)rx_frame.data, sizeof(rx_frame.data), &angle
+  );
+  ```
+
+  这里的 sizeof(rx_frame.data)，可以看 struct can_frame 的定义中 data 成员的部分:
+
+  ```c
+  struct can_frame {
+      canid_t can_id;
+      __u8 can_dlc;
+      // 其他字段
+      __u8 data[8];
+  };
+  ```
+
+  经典 CAN 帧的数据数组固定分配了 8 字节空间，而我们这里当前帧的有效数据长度为 7，即 rx_frame.can_dlc 为 7，两者不一致造成错误，这里改为 sizeof（rx_frame.can_dlc） 即可，运行 `./test_motor_position 100 1`; `echo $?`，结果：
+
+  ```bash
+  00000100  [007]  36 00 00 00 00 00 6b
+  ret   = 0
+  angle = 0.0°
+  0
+  ```
+
+  之后进行 “先收到错误帧，再收到正确帧” 的测试：
+  ```bash
+  (
+      sleep 0.10
+      ./test_can_send 200 1 6 36 01 00 00 01 6B
+      sleep 0.05
+      ./test_can_send 200 1 7 36 01 00 00 01 23 6B
+  ) &
+  
+  sender=$!
+  
+  ./test_motor_position 200 1
+  query_rc=$?
+  
+  wait "$sender"
+  sender_rc=$?
+  
+  printf 'query=%d sender=%d\n' "$query_rc" "$sender_rc" #脚本解释见 obsidian；
+  ```
+
+  结果：
+  ```bash
+  00000200  [006]  36 01 00 00 01 6b
+  len(6) error!, expected: 7
+  ret   = -1
+  00000200  [007]  36 01 00 00 01 23 6b
+  ret   = 0
+  angle = -29.1°
+  ```
+
+  query=0  sender=0；
+
+  将来随着程序的增多、要考虑的测试情况的增多，一次性离线测试脚本就比较适合引入了；
+
+  code -> git:
+
+  ```
+  Add real-time position query and angle parsing
+  ```
+
+  
+
+#  [ refactor(motor):  share CAN query handling for status and position ]——26_12_23
+
+- 之后就进行上面说的重构，交给 ai 实现，具体的改变：
+  ```
+  Robot_JointControl_Platform/
+  ├── include/
+  │   ├── can.h
+  │   ├── motor_protocol.h          修改
+  │   └── motor_query.h             新增
+  ├── src/
+  │   ├── can.c
+  │   ├── motor_protocol.c          修改
+  │   └── motor_query.c             新增
+  ├── tests/
+  │   ├── motor_query_cli.c         新增
+  │   ├── motor_query_cli.h         新增
+  │   ├── test_motor_status.c       重构
+  │   ├── test_motor_position.c     重构
+  │   ├── test_motor_position_parse.c
+  │   ├── query_fixture.c           新增
+  │   └── check_queries.py          新增
+  └── Makefile                      修改
+  ```
+
+  模块的划分结构为：
+  ```
+    test_motor_status       test_motor_position
+            │                        │
+            └───────────┬────────────┘
+                        ▼
+                motor_query_cli
+                参数解析、设备管理
+                        │
+                        ▼
+                  motor_query
+             请求发送、超时、应答匹配
+                   │          │
+                   ▼          ▼
+                 can.c    motor_protocol
+                硬件通信     协议解析
+  ```
+
+  具体代码改变自己去看一眼程序就懂了，关键在于函数指针的运用（这一部分之前就已经了解了，所以代码阅读起来并不困难）；
+
+  code -> git:
+  
+  ```
+  refactor(motor): share CAN query handling for status and position
+  ```
+
+
+
+#  [ offline regression tests for timeout handling and invalid frame recovery ]——26_12_24
+
+- 上一轮修改除了重构还做了自动化回归测试的处理，新增了 query_fixture.c 文件（模拟 CAN 设备、电机回复以及时间的流逝），check_queries.py 脚本（自动安排各种测试场景，运行程序并判断结果是否正确）并修改 Makefile 本机程序与板端程序分开构建，从而不会互相干扰，这样在 Vm 里只要执行 make check  就能实现本机自动化回归测试：
+
+  ```
+  这个命令会使用 Ubuntu 本机编译器生成：
+  build/host/
+  ├── test_motor_status
+  └── test_motor_position
+  随后自动运行 Python 测试脚本，无需连接电机或开发板。
+  验收标准
+  预期最后输出：
+  build/host/test_motor_status: OK
+  build/host/test_motor_position: OK
+  紧接着执行：
+  echo $?
+  预期返回 0。
+  ```
+
+  这一块的具体解释见 obsidian，总的来说，利用 ai 的帮助实现的脚本功能能很好地实现一次性自动化回归测试避免每次都手工验证多种情况，很好地提高了效率；
+
+  code -> git:
+
+  ```
+  Add offline regression tests for timeout handling and invalid frame recovery...
+  ```
   
   
+
+#  [ build(cmake): add native testing and RK3588 cross-compilation support ]——26_12_24
+
+- 引入 CMakelists 和对应的编译工具链配置文件 rk3588-toolchain.cmake，可以替代之前的 Makefile，同样能实现分开构建本机程序与板端程序；
+
+  这一块文件的具体解释与实现、与 Makefile 的对照见 obsidian；
+
+  code -> git:
+
+  ```
+  build(cmake): add native testing and RK3588 cross-compilation support
+  ```
+
+  
+
+  
+
+  
+

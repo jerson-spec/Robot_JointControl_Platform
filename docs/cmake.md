@@ -1,0 +1,103 @@
+# CMake 构建与 CTest 验收
+
+项目保留两套独立的构建入口。[Makefile](../Makefile) 已通过 [重构后的板端回归](m2_motor_query.md)，继续作为对照。[CMakeLists.txt](../CMakeLists.txt) 用不同的构建目录隔离本机模拟测试与板端程序。
+
+| 目录 | 编译环境 | CAN 实现 | 用途 |
+| --- | --- | --- | --- |
+| `build-host/` | Ubuntu 本机 C 编译器 | `tests/query_fixture.c` | 模拟收发和时钟，仅运行离线测试 |
+| `build-arm/` | RK3588 AArch64 工具链 | `src/can.c` | 四个可部署的 SocketCAN 程序 |
+
+两个目录的查询程序同名。部署时只从 `build-arm/` 取 CMake 产物。不要在同一构建目录切换编译器，CMake 会缓存工具链和依赖路径。
+
+## 验收进度
+
+| 环节 | 实测结果 |
+| --- | --- |
+| Ubuntu 离线测试 | `position_parse` 和 `query_regression` 均通过，CTest 报告 2/2，合计 0.18 s，退出码 `0` |
+| RK3588 交叉编译 | 四个程序均为 64 位 AArch64 ELF。编译命令使用 `src/can.c`，未包含 `tests/query_fixture.c`，未生成本机专用的解析测试程序 |
+| 板端正常通信 | 两条查询命令均正常启动，状态标志解析正确，实时角度与驱动器屏幕一致。各打印一次结果，无超时报错，退出码均为 `0` |
+| 板端异常通信 | 待复测空闲地址超时、持续错误功能码和短帧后恢复。已有的 [Makefile 版结果](m2_motor_query.md) 用作对照 |
+
+## 第一步：Ubuntu 离线回归
+
+准备 CMake 3.16 及以上版本、本机 C 编译器、构建工具、Linux CAN 头文件和 Python 3.7 及以上版本。在项目根目录执行，不需要连接开发板。
+
+```sh
+cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-host --parallel
+(cd build-host && ctest --output-on-failure)
+echo $?
+```
+
+应看到两项测试通过，最后的退出码为 `0`。
+
+| 测试 | 检查内容 |
+| --- | --- |
+| `position_parse` | [离线样例](../tests/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
+| `query_regression` | [自动化脚本](../tests/check_queries.py) 调用状态和位置程序，覆盖 47 个场景，包括错误帧恢复、超时和异常退出 |
+
+在没有 Linux 头文件的非 Linux 主机上，默认只构建独立的位置解析测试。仅通过这一项不足以验收 Ubuntu 的完整构建。
+
+## 第二步：RK3588 交叉编译
+
+在 Ubuntu 项目根目录执行。首次配置时指定 [工具链文件](../cmake/rk3588-toolchain.cmake)。
+
+```sh
+cmake -S . -B build-arm \
+    -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/rk3588-toolchain.cmake" \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-arm --parallel
+file build-arm/test_can_send build-arm/test_can_recv \
+     build-arm/test_motor_status build-arm/test_motor_position
+```
+
+工具链默认目录为 `/home/alientek/rk3588/toolchain-6.12`。如安装在其他位置，在配置命令中加上 `-DTOOLCHAIN_DIR=/实际安装路径`。工具链目录下需有 `bin/aarch64-buildroot-linux-gnu-gcc` 和 `aarch64-buildroot-linux-gnu/sysroot`。
+
+四个程序均应为 AArch64 的 64 位 ELF。交叉构建不需要 Python。可用下面的命令核对收发模块，输出应包含 `src/can.c`，不应包含 `tests/query_fixture.c`。
+
+```sh
+grep -E 'src/can\.c|tests/query_fixture\.c' build-arm/compile_commands.json
+```
+
+## 第三步：独立部署与正常通信验证
+
+在 Ubuntu 项目根目录执行。CMake 程序单独放在板端 `/robot_platform/cmake/`，保留原目录中的 Makefile 程序供对照。
+
+```sh
+adb shell mkdir -p /robot_platform/cmake
+for bin in test_can_send test_can_recv test_motor_status test_motor_position; do
+    adb push "build-arm/$bin" /robot_platform/cmake/ || break
+done
+```
+
+确认四次传输都成功后，用 `adb shell` 进入板端。沿用地址 1 的 Y57 驱动器和 500 kbit/s 的 `can0`，检查接口已启动，再执行两次查询。
+
+```sh
+cd /robot_platform/cmake
+chmod +x test_can_send test_can_recv test_motor_status test_motor_position
+ip -details link show can0
+./test_motor_status 100 1
+echo $?
+./test_motor_position 100 1
+echo $?
+```
+
+状态标志和角度随电机实际状态变化。核对回复内容、输出次数和各自的退出码，不要求固定角度。
+
+## 第四步：板端异常通信回归（待验证）
+
+先确认地址 2 空闲，并停止其他循环发帧程序。在板端运行 CMake 版本，分别记录 `time` 的 `real` 和紧随其后的退出码。
+
+```sh
+cd /robot_platform/cmake
+time ./test_motor_status 200 1
+echo $?
+time ./test_motor_position 200 1
+echo $?
+```
+
+两次查询都应在约 500 ms 后报告 `Timeout!`，退出码均为 `255`，不输出状态或角度。通过后，再在同一目录分别复现 [持续错误功能码](m2_motor_status.md) 和 [短帧后恢复](m2_motor_position.md) 实验。双终端测试时，两个终端都应进入 CMake 部署目录。
+
+## 如何检查构建依赖
+
+`motor_query_cli` 依赖 `motor_query`。后者使用 `motor_protocol` 和 `can_transport`。本机与板端共用查询和解析代码，只有 `can_transport` 的实现随目标环境切换。使用 Makefiles 或 Ninja 生成器时，可在对应构建目录的 `compile_commands.json` 中检查编译命令，确认交叉构建使用的编译器、sysroot 和源文件。

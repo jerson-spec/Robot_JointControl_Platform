@@ -36,7 +36,7 @@ gcc -Wall -Wextra -g -Iinclude tests/test_motor_position_parse.c src/motor_proto
 ./build/test_motor_position_parse
 ```
 
-当前程序只保留负角度样例，预期打印 `ret = 0` 和 `angle = -29.1°`。它没有自动比较期望值，`main` 固定返回 `0`，单看退出码无法判断测试是否通过。
+当前程序保留负角度样例，预期打印 `ret = 0` 和 `angle = -29.1°`。程序会检查返回值及角度，任一不符就以非零状态退出。使用 [CMake 和 CTest](cmake.md) 时，该样例对应 `position_parse` 测试。
 
 以下为人工构造的输入，仅在内存中测试，不发送到 `can0`。先按高字节在前拼接四字节幅值，再除以 `10.0` 并应用符号。移位前将每个字节转为 `uint32_t`。符号字节超出 `00/01` 时应拒绝该帧。
 

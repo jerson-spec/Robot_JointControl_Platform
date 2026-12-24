@@ -2,7 +2,7 @@
 
 RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查询已通过正常应答、空闲地址无应答和持续收到错误功能码三项测试。位置查询已读到驱动器返回的 `0.0°`。在板端回环测试中，程序跳过 6 字节短帧，随后从 7 字节模拟回复中解析出 `-29.1°`。真实非零角度仍待实机核对。
 
-实验记录见 [M2 状态查询与本地回环](docs/m2_motor_status.md)、[M2 实时位置查询](docs/m2_motor_position.md) 和 [开发记录](docs/record.md)。
+状态和位置命令共用 [请求应答流程](docs/m2_motor_query.md)。Makefile 版本已通过完整板端回归。CMake 版本已通过 Ubuntu 离线测试、AArch64 交叉编译和板端正常通信验证，异常通信仍待板端复测。实验细节见 [M2 状态查询与本地回环](docs/m2_motor_status.md)、[M2 实时位置查询](docs/m2_motor_position.md) 和 [开发记录](docs/record.md)。
 
 ## 实机验证进度
 
@@ -24,10 +24,26 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查
 | [tests/test_can_recv.c](tests/test_can_recv.c) | 阻塞接收并逐帧打印，按 `Ctrl+C` 退出 |
 | [tests/test_motor_status.c](tests/test_motor_status.c) | 发送一次状态查询，匹配回复并解析状态，等待预算为 500 ms |
 | [tests/test_motor_position.c](tests/test_motor_position.c) | 单进程发送 `36 6B`，按实际帧长解析位置，等待预算为 500 ms |
-| [include/motor_protocol.h](include/motor_protocol.h)、[src/motor_protocol.c](src/motor_protocol.c) | 校验位置回复并将 X 固件的位置值换算为角度 |
+| [tests/motor_query_cli.c](tests/motor_query_cli.c) | 解析 ID 和帧类型，打开、关闭 CAN 设备 |
+| [include/motor_query.h](include/motor_query.h)、[src/motor_query.c](src/motor_query.c) | 发送一次请求，按固定截止时间等待，匹配完整 ID，将有效数据长度传给对应的解析回调 |
+| [include/motor_protocol.h](include/motor_protocol.h)、[src/motor_protocol.c](src/motor_protocol.c) | 校验回复，解析四个状态标志或 X 固件的实时角度 |
 | [tests/test_motor_position_parse.c](tests/test_motor_position_parse.c) | Ubuntu 本机离线解析样例，编译方法见 [位置查询记录](docs/m2_motor_position.md) |
 
-## 编译
+## 选择构建方式
+
+使用 CMake 时，按 [CMake 构建、部署与验收说明](docs/cmake.md) 操作。本机测试产物位于 `build-host/`，板端程序从 `build-arm/` 部署至 `/robot_platform/cmake/`。下文保留 Makefile 的 `build/` 和 `/tmp/` 示例，便于对照。
+
+## 在 Ubuntu 上离线检查两个查询程序
+
+使用 GNU Make、本机 C 编译器、Linux CAN 头文件和 Python 3.7 及以上版本。在项目根目录执行以下命令，无需连接开发板。
+
+```sh
+make check
+```
+
+两条查询程序均应报告 `OK`。此目标将模拟收发和时钟链接到 `build/host/` 下的程序，不访问 `can0`。这些程序仅供离线测试，部署时使用 `build/` 下交叉编译的同名程序。
+
+## 交叉编译
 
 在 Ubuntu 虚拟机的项目根目录执行以下命令。Makefile 默认从 `/home/alientek/rk3588/toolchain-6.12` 查找交叉编译器和 sysroot。
 
