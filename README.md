@@ -2,7 +2,7 @@
 
 RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查询已通过正常应答、空闲地址无应答和持续收到错误功能码三项测试。位置查询已读到驱动器返回的 `0.0°`。在板端回环测试中，程序跳过 6 字节短帧，随后从 7 字节模拟回复中解析出 `-29.1°`。真实非零角度仍待实机核对。
 
-状态和位置命令共用 [请求应答流程](docs/m2_motor_query.md)。Makefile 版本已通过完整板端回归。CMake 版本已通过 Ubuntu 离线测试、AArch64 交叉编译和板端正常通信验证，异常通信仍待板端复测。实验细节见 [M2 状态查询与本地回环](docs/m2_motor_status.md)、[M2 实时位置查询](docs/m2_motor_position.md) 和 [开发记录](docs/record.md)。
+状态和位置命令共用 [请求应答流程](docs/m2_motor_query.md)。Makefile 和 CMake 两个版本均已通过 Ubuntu 离线测试、AArch64 交叉编译及 RK3588 板端回归，覆盖正常应答、空闲地址超时、持续干扰和短帧后恢复。实验细节见 [M2 状态查询与本地回环](docs/m2_motor_status.md)、[M2 实时位置查询](docs/m2_motor_position.md) 和 [开发记录](docs/record.md)。
 
 ## 实机验证进度
 
