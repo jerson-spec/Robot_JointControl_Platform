@@ -5,13 +5,19 @@
 | 目录 | 编译环境 | CAN 实现 | 用途 |
 | --- | --- | --- | --- |
 | `build-host/` | Ubuntu 本机 C 编译器 | `tests/query_fixture.c` | 模拟收发和时钟，仅运行离线测试 |
-| `build-arm/` | RK3588 AArch64 工具链 | `src/can.c` | 四个可部署的 SocketCAN 程序 |
+| `build-arm/` | RK3588 AArch64 工具链 | `src/can.c` | 五个可部署的 SocketCAN 程序 |
 
 两个目录的查询程序同名。部署时只从 `build-arm/` 取 CMake 产物。不要在同一构建目录切换编译器，CMake 会缓存工具链和依赖路径。
 
-## 验收结果
+## 加入转速查询后的验收结果
 
-CMake 构建迁移已通过本轮验收。RK3588 使用 `RelWithDebInfo` 构建产物，各场景的行为与 [Makefile 版回归结果](m2_motor_query.md) 一致。
+Ubuntu 实测 `position_parse`、`speed_parse` 和 `query_regression` 全部通过，CTest 为 3/3，退出码 `0`。详细日志中 `test_motor_status`、`test_motor_position` 和 `test_motor_speed` 分别显示 `OK`，确认三条查询入口都参与了回归。
+
+五个 AArch64 程序已完成交叉构建和 [正式部署](automation.md)，板端校验 5/5 通过，部署后运行符合预期。[板端转速回环](m2_motor_speed.md) 已通过。程序在同一次查询中拒绝越界帧，随后从有效模拟回复中解析出 `-29.1 rpm`。
+
+## 首轮验收结果（加入转速查询前）
+
+首轮 CMake 构建迁移已通过验收。RK3588 使用 `RelWithDebInfo` 构建产物，各场景的行为与 [Makefile 版回归结果](m2_motor_query.md) 一致。
 
 | 环节 | 实测结果 |
 | --- | --- |
@@ -22,7 +28,7 @@ CMake 构建迁移已通过本轮验收。RK3588 使用 `RelWithDebInfo` 构建�
 | 持续错误功能码 | 状态查询连续收到 `1F 03 6B` 并拒绝解析。干扰仍在持续时约 500 ms 超时，未输出状态，退出码为 `255` |
 | 短帧后恢复 | 位置查询拒绝 6 字节短帧，随后接受 7 字节模拟回复，只打印一次 `-29.1°`，未报超时，`query=0 sender=0` |
 
-`-29.1°` 来自板端本地回环的模拟回复。实机已核对零位读数，真实非零位置与转速查询仍待验证。
+`-29.1°` 来自板端本地回环的模拟回复。实机已核对零位读数。后续 `0x35` 查询收到 `35 00 00 00 6B`，与屏幕的 0 rpm 一致。真实非零角度和运动中的转速仍待验证。
 
 ## 第一步：Ubuntu 离线回归
 
@@ -35,14 +41,17 @@ cmake --build build-host --parallel
 echo $?
 ```
 
-应看到两项测试通过，最后的退出码为 `0`。
+应看到三项测试通过，最后的退出码为 `0`。
 
 | 测试 | 检查内容 |
 | --- | --- |
 | `position_parse` | [离线样例](../tests/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
-| `query_regression` | [自动化脚本](../tests/check_queries.py) 调用状态和位置程序，覆盖 47 个场景，包括错误帧恢复、超时和异常退出 |
+| `speed_parse` | [转速解析测试](../tests/test_motor_speed_parse.c) 遍历两种符号和 0～5000 的全部幅值，检查 8 组非法输入及失败时的输出保护 |
+| `query_regression` | [自动化脚本](../tests/check_queries.py) 逐一执行状态、位置和转速程序，覆盖错误帧恢复、超时和异常退出 |
 
-在没有 Linux 头文件的非 Linux 主机上，默认只构建独立的位置解析测试。仅通过这一项不足以验收 Ubuntu 的完整构建。
+在 `build-host/` 运行 `ctest -V -R query_regression` 可查看三个程序各自的 `OK`。转速测试包含 ±29.1 rpm、零速、±500.0 rpm，以及先收到 `0x1389` 越界幅值再收到有效回复的场景。
+
+在没有 Linux 头文件的非 Linux 主机上，默认只构建位置和转速解析测试。仅通过这两项不足以验收 Ubuntu 的完整构建。
 
 ## 第二步：RK3588 交叉编译
 
@@ -54,12 +63,12 @@ cmake -S . -B build-arm \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build-arm --parallel
 file build-arm/test_can_send build-arm/test_can_recv \
-     build-arm/test_motor_status build-arm/test_motor_position
+     build-arm/test_motor_status build-arm/test_motor_position build-arm/test_motor_speed
 ```
 
 工具链默认目录为 `/home/alientek/rk3588/toolchain-6.12`。如安装在其他位置，在配置命令中加上 `-DTOOLCHAIN_DIR=/实际安装路径`。工具链目录下需有 `bin/aarch64-buildroot-linux-gnu-gcc` 和 `aarch64-buildroot-linux-gnu/sysroot`。
 
-四个程序均应为 AArch64 的 64 位 ELF。交叉构建不需要 Python。可用下面的命令核对收发模块，输出应包含 `src/can.c`，不应包含 `tests/query_fixture.c`。
+五个程序均应为 AArch64 的 64 位 ELF。交叉构建不需要 Python。可用下面的命令核对收发模块，输出应包含 `src/can.c`，不应包含 `tests/query_fixture.c`。
 
 ```sh
 grep -E 'src/can\.c|tests/query_fixture\.c' build-arm/compile_commands.json
@@ -71,24 +80,26 @@ grep -E 'src/can\.c|tests/query_fixture\.c' build-arm/compile_commands.json
 
 ```sh
 adb shell mkdir -p /robot_platform/cmake
-for bin in test_can_send test_can_recv test_motor_status test_motor_position; do
+for bin in test_can_send test_can_recv test_motor_status test_motor_position test_motor_speed; do
     adb push "build-arm/$bin" /robot_platform/cmake/ || break
 done
 ```
 
-确认四次传输都成功后，用 `adb shell` 进入板端。沿用地址 1 的 Y57 驱动器和 500 kbit/s 的 `can0`，检查接口已启动，再执行两次查询。
+确认五次传输都成功后，用 `adb shell` 进入板端。沿用地址 1 的 Y57 驱动器和 500 kbit/s 的 `can0`，检查接口已启动，再执行三次查询。
 
 ```sh
 cd /robot_platform/cmake
-chmod +x test_can_send test_can_recv test_motor_status test_motor_position
+chmod +x test_can_send test_can_recv test_motor_status test_motor_position test_motor_speed
 ip -details link show can0
 ./test_motor_status 100 1
 echo $?
 ./test_motor_position 100 1
 echo $?
+./test_motor_speed 100 1
+echo $?
 ```
 
-状态标志和角度随电机实际状态变化。核对回复内容、输出次数和各自的退出码，不要求固定角度。
+状态标志、角度和转速随电机实际状态变化。核对回复内容、输出次数和各自的退出码，不要求固定角度。
 
 ## 第四步：复现板端异常通信回归
 
@@ -100,9 +111,11 @@ time ./test_motor_status 200 1
 echo $?
 time ./test_motor_position 200 1
 echo $?
+time ./test_motor_speed 200 1
+echo $?
 ```
 
-两次查询都应在约 500 ms 后报告 `Timeout!`，退出码均为 `255`，不输出状态或角度。通过后，再在同一目录分别复现 [持续错误功能码](m2_motor_status.md) 和 [短帧后恢复](m2_motor_position.md) 实验。双终端测试时，两个终端都应进入 CMake 部署目录。
+三次查询都应在约 500 ms 后报告 `Timeout!`，退出码均为 `255`，不输出状态、角度或转速。通过后，再在同一目录分别复现 [持续错误功能码](m2_motor_status.md)、[位置短帧恢复](m2_motor_position.md) 和 [转速越界帧恢复](m2_motor_speed.md) 实验。双终端测试时，两个终端都应进入 CMake 部署目录。
 
 ## 如何检查构建依赖
 

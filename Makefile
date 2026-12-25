@@ -17,7 +17,7 @@ CAN_HDR := include/can.h
 
 QUERY_SRC := src/motor_query.c src/motor_protocol.c tests/motor_query_cli.c
 QUERY_HDR := include/motor_query.h include/motor_protocol.h tests/motor_query_cli.h
-QUERIES := test_motor_status test_motor_position
+QUERIES := test_motor_status test_motor_position test_motor_speed
 QUERY_BINS := $(addprefix $(BUILD_DIR)/,$(QUERIES))
 
 .PHONY: all clean check
@@ -36,9 +36,15 @@ $(QUERY_BINS): $(BUILD_DIR)/%: tests/%.c $(CAN_SRC) $(CAN_HDR) $(QUERY_SRC) $(QU
 HOSTCC ?= cc
 HOST_DIR := $(BUILD_DIR)/host
 HOST_QUERIES := $(addprefix $(HOST_DIR)/,$(QUERIES))
+HOST_PARSERS := $(addprefix $(HOST_DIR)/,test_motor_position_parse test_motor_speed_parse)
 
-check: $(HOST_QUERIES)
+check: $(HOST_PARSERS) $(HOST_QUERIES)
+	$(HOST_DIR)/test_motor_position_parse
+	$(HOST_DIR)/test_motor_speed_parse
 	python3 tests/check_queries.py $(HOST_QUERIES)
+
+$(HOST_PARSERS): $(HOST_DIR)/%: tests/%.c src/motor_protocol.c include/motor_protocol.h | $(HOST_DIR)
+	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g -o $@ $(filter %.c,$^)
 
 $(HOST_QUERIES): $(HOST_DIR)/%: tests/%.c tests/query_fixture.c $(CAN_HDR) $(QUERY_SRC) $(QUERY_HDR) | $(HOST_DIR)
 	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g \

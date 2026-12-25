@@ -1,4 +1,4 @@
-/* 仅用于离线测试。用可控的时钟和帧序列运行两个真实命令入口。 */
+/* 仅用于离线测试。用可控的时钟和帧序列运行真实命令入口。 */
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -81,14 +81,27 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
     const struct can_frame position = {
         .can_dlc = 7, .data = {0x36, 1, 0, 0, 1, 0x23, 0x6b}
     };
-    *frame = request.data[0] == 0x36 ? position : status;
+    const struct can_frame speed = {
+        .can_dlc = 5, .data = {0x35, 1, 1, 0x23, 0x6b}
+    };
+    switch (request.data[0]) {
+    case 0x3a: *frame = status; break;
+    case 0x36: *frame = position; break;
+    case 0x35: *frame = speed; break;
+    default: return -1;
+    }
     frame->can_id = request.can_id;
     if (scenario("stalled"))
         frame->data[1] = 0xfc;
     if (scenario("zero"))
-        memset(frame->data + 1, 0, 5);
+        memset(frame->data + 1, 0, frame->can_dlc - 2);
     if (scenario("positive"))
         frame->data[1] = 0;
+    if (scenario("max_positive") || scenario("max_negative")) {
+        frame->data[1] = scenario("max_negative") ? 1 : 0;
+        frame->data[2] = 0x13;
+        frame->data[3] = 0x88;
+    }
     if (scenario("high")) {
         frame->data[1] = 0;
         frame->data[2] = 0x80;
@@ -98,6 +111,16 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
     if (scenario("noise"))
         frame->data[0] = 0x1f;
     if (reads == 1) {
+        if (scenario("over_limit")) {
+            frame->data[2] = 0x13;
+            frame->data[3] = 0x89;
+        }
+        if (scenario("wrong_command"))
+            frame->data[0] = 0x36;
+        if (scenario("long")) {
+            frame->data[frame->can_dlc] = 0x6b;
+            ++frame->can_dlc;
+        }
         if (scenario("short")) {
             --frame->can_dlc;
             frame->data[frame->can_dlc - 1] = 0x6b;

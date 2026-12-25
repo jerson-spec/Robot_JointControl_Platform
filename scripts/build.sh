@@ -12,10 +12,10 @@ build_host() {
     cmake --build build-host --parallel
     (
         cd build-host
-        # CTest 在未发现测试时也可能返回成功，先核对两个必需测试。
+        # CTest 在未发现测试时也可能返回成功，先核对必需测试。
         local listing test_name
         listing=$(ctest -N)
-        for test_name in position_parse query_regression; do
+        for test_name in position_parse speed_parse query_regression; do
             if ! grep -Eq "Test +#[0-9]+: $test_name$" <<< "$listing"; then
                 echo "Missing CTest case: $test_name" >&2
                 exit 1
@@ -44,7 +44,7 @@ build_arm() {
     fi
     arm_snapshot > "$manifest.tmp"
     mv -f "$manifest.tmp" "$manifest"
-    echo "Verified four AArch64 programs in $arm_dir/"
+    echo "Verified ${#arm_bins[@]} AArch64 programs in $arm_dir/"
 }
 
 if (( $# > 1 )); then usage >&2; exit 2; fi

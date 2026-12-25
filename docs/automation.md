@@ -4,17 +4,38 @@
 
 | 命令 | 作用 | 是否连接开发板 |
 | --- | --- | --- |
-| `bash scripts/build.sh host` | 配置 `build-host/`，编译并运行两项 CTest。省略参数时默认执行此项 | 否 |
-| `bash scripts/build.sh arm` | 交叉编译到 `build-arm/`，检查 SocketCAN 源文件和四个 ELF，生成校验清单 | 否 |
+| `bash scripts/build.sh host` | 配置 `build-host/`，编译并运行三项 CTest。省略参数时默认执行此项 | 否 |
+| `bash scripts/build.sh arm` | 交叉编译到 `build-arm/`，检查 SocketCAN 源文件和五个 ELF，生成校验清单 | 否 |
 | `bash scripts/build.sh all` | 先跑本机测试，成功后才执行交叉编译 | 否 |
 | `bash scripts/deploy.sh --dry-run` | 检查本地产物、源码与清单，输出计划部署的文件及目录 | 否 |
-| `bash scripts/deploy.sh` | 通过 ADB 上传、校验并替换四个程序，不运行程序 | 是 |
+| `bash scripts/deploy.sh` | 通过 ADB 上传、校验并替换五个程序，不运行程序 | 是 |
 
 脚本使用已有的 [CMake 目标](../CMakeLists.txt)。Ubuntu 端另需 `file` 和 `sha256sum`，实际部署还需 `adb`。本机测试需要 Python 3.7 或更高版本。只用 `build.sh host` 时无需配置 RK3588 工具链。
 
-## 验收结果
+## 当前验收结果（含转速查询）
 
-本轮已通过从 Ubuntu 构建到 RK3588 正式部署的验收。
+| 环节 | 实测结果 |
+| --- | --- |
+| Ubuntu 离线回归 | CTest 3/3 通过，状态、位置、转速三个查询程序均显示 `OK`，退出码 `0` |
+| ARM 交叉构建 | `build.sh arm` 输出 `Verified 5 AArch64 programs in build-arm/` |
+| ADB 正式部署 | `deploy.sh` 完成五项板端 SHA-256 校验，将程序安装到 `/robot_platform/cmake/` |
+| 部署后运行 | 脚本未自动启动程序。随后手动运行板端测试程序，结果符合预期 |
+
+板端校验输出如下。
+
+```text
+test_can_send: OK
+test_can_recv: OK
+test_motor_status: OK
+test_motor_position: OK
+test_motor_speed: OK
+```
+
+以上五项 `OK` 确认上传内容与本机产物一致。实机零转速与板端越界帧恢复均已验证，详见 [M2 实时转速查询](m2_motor_speed.md)。
+
+## 首轮验收结果（加入转速查询前）
+
+首轮四个程序已通过从 Ubuntu 构建到 RK3588 正式部署的验收。下表保留当时的实测记录。
 
 | 环节 | 实测结果 |
 | --- | --- |
@@ -32,9 +53,9 @@ bash scripts/build.sh host
 echo $?
 ```
 
-应看到 `position_parse` 和 `query_regression` 都通过，退出码为 `0`。脚本会核对 CTest 是否发现两个测试，避免空测试集导致误判。模拟查询程序留在 `build-host/`，部署脚本不会读取该目录。
+应看到 `position_parse`、`speed_parse` 和 `query_regression` 三项通过，退出码为 `0`。脚本会核对 CTest 是否发现全部三项测试，避免空测试集导致误判。模拟查询程序留在 `build-host/`，部署脚本不会读取该目录。
 
-Ubuntu 已通过 `host` 验收。另一次从 `scripts/` 执行 `./build.sh all` 时，两个测试也都通过，CTest 共耗时 0.17 s。随后 ARM 分支完成四个目标的链接，在检查第一个文件时遇到下述格式兼容问题。
+加入转速查询前，Ubuntu 已通过 `host` 验收。另一次从 `scripts/` 执行 `./build.sh all` 时，两个测试也都通过，CTest 共耗时 0.17 s。随后 ARM 分支完成四个目标的链接，在检查第一个文件时遇到下述格式兼容问题。
 
 ## 2. 交叉编译与部署预检
 
@@ -44,9 +65,9 @@ bash scripts/build.sh arm && bash scripts/deploy.sh --dry-run
 
 默认工具链与 [手工交叉编译](cmake.md) 一致。若 SDK 不在默认路径，可运行 `TOOLCHAIN_DIR=/实际工具链目录 bash scripts/build.sh arm`。已有 CMake 构建目录会缓存路径，切换编译器时应使用干净的构建目录。
 
-[构建脚本](../scripts/build.sh) 在每次 ARM 构建开始时使旧清单失效。编译通过后，检查 `compile_commands.json` 包含 `src/can.c` 且排除 `tests/query_fixture.c`，并确认四个文件都是 AArch64 的 64 位小端可执行文件。[共用检查函数](../scripts/arm_artifacts.sh) 为程序、相关源码、头文件和构建配置计算 SHA-256，结果保存在 `build-arm/deploy.sha256`。
+[构建脚本](../scripts/build.sh) 在每次 ARM 构建开始时使旧清单失效。编译通过后，检查 `compile_commands.json` 包含 `src/can.c` 且排除 `tests/query_fixture.c`，并确认五个文件都是 AArch64 的 64 位小端可执行文件。[共用检查函数](../scripts/arm_artifacts.sh) 为程序、相关源码、头文件和构建配置计算 SHA-256，结果保存在 `build-arm/deploy.sha256`。
 
-预检应列出 `test_can_send`、`test_can_recv`、`test_motor_status`、`test_motor_position` 和目标目录 `/robot_platform/cmake/`。缺少清单、程序架构不符或内容发生变化时，先重新运行 `bash scripts/build.sh arm`。仅执行手工 CMake 构建不会生成这份脚本清单。
+预检应列出 `test_can_send`、`test_can_recv`、`test_motor_status`、`test_motor_position`、`test_motor_speed` 和目标目录 `/robot_platform/cmake/`。缺少清单、程序架构不符或内容发生变化时，先重新运行 `bash scripts/build.sh arm`。仅执行手工 CMake 构建不会生成这份脚本清单。
 
 ### 排查链接成功后出现的架构报错
 
@@ -68,4 +89,4 @@ bash scripts/deploy.sh
 
 [部署脚本](../scripts/deploy.sh) 锁定设备序列号，在 `/robot_platform/cmake/` 下新建临时目录。板端需支持 `mktemp -d`、`sha256sum -c -`、`chmod`、`mv` 和 `rmdir`。所有文件传输和内容校验成功后，才设置执行权限并移动到目标目录。脚本不配置 `can0`、不发送 CAN 帧，也不会启动任何测试程序。
 
-若上传或校验失败，正式目录中的原程序保持不变，终端显示的临时目录可能保留以便排查。最后移动四个文件的步骤不是原子操作。如果该步骤中断，应先重新完成整次部署，再进行板端实验。
+若上传或校验失败，正式目录中的原程序保持不变，终端显示的临时目录可能保留以便排查。最后移动五个文件的步骤不是原子操作。如果该步骤中断，应先重新完成整次部署，再进行板端实验。

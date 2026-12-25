@@ -17,23 +17,30 @@ def run(binary, case, *args):
 def check(binary, function, expected):
     cases = {"normal": 1, "interrupt": 1, "short": 2, "checksum": 2,
              "other_id": 2, "standard": 2, "remote": 2}
-    if function == "36":
+    if function in ("35", "36"):
         cases["sign"] = 2
+    if function == "35":
+        cases.update(over_limit=2, wrong_command=2, long=2)
     for case, reads in cases.items():
         p = run(binary, case, "100", "1")
         assert p.returncode == 0, (case, p)
         assert f"tx=80000100/2/{function}6b" in p.stderr, (case, p)
         assert f"sent=1 reads={reads} " in p.stderr, (case, p)
         assert p.stdout.count(expected) == 1, (case, p)
-        if function == "36":
-            assert p.stdout.count("angle =") == 1, (case, p)
-            if case in ("short", "checksum", "sign"):
-                assert "ret   = -1\nret   = 0" in p.stdout, (case, p)
+        if function in ("35", "36"):
+            rejected = case in ("short", "long", "checksum", "sign", "over_limit", "wrong_command")
+            prefix = "ret   = -1\n" if rejected else ""
+            assert p.stdout == f"{prefix}ret   = 0\n{expected}\n", (case, p)
 
     if function == "36":
         for case, value in (("zero", "0.0"), ("positive", "29.1"), ("high", "214748364.9")):
             p = run(binary, case, "100", "1")
             assert p.returncode == 0 and p.stdout == f"ret   = 0\nangle = {value}°\n", p
+    elif function == "35":
+        for case, value in (("zero", "0.0"), ("positive", "29.1"),
+                            ("max_positive", "500.0"), ("max_negative", "-500.0")):
+            p = run(binary, case, "100", "1")
+            assert p.returncode == 0 and p.stdout == f"ret   = 0\nrpm = {value} rpm\n", p
     else:
         p = run(binary, "stalled", "100", "1")
         assert p.returncode == 0 and p.stdout == (
@@ -44,7 +51,7 @@ def check(binary, function, expected):
     for case in ("silent", "noise", "send_error", "read_error", "poll_error"):
         p = run(binary, case, "200", "1")
         assert p.returncode != 0 and "sent=1 " in p.stderr, (case, p)
-        assert "angle =" not in p.stdout and "Enabled" not in p.stdout, (case, p)
+        assert not any(s in p.stdout for s in ("angle =", "rpm =", "Enabled")), (case, p)
         if case in ("silent", "noise"):
             assert "Timeout!" in p.stderr and "elapsed=500" in p.stderr, (case, p)
             if case == "noise":
@@ -60,6 +67,9 @@ def check(binary, function, expected):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit("Usage: check_queries.py STATUS_BINARY POSITION_BINARY SPEED_BINARY")
     check(sys.argv[1], "3a", "Enabled         : 1\nReached         : 1\n"
           "Stalled         : 0\nStall protected : 0")
     check(sys.argv[2], "36", "angle = -29.1°")
+    check(sys.argv[3], "35", "rpm = -29.1 rpm")

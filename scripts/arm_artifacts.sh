@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh 和 deploy.sh 均先切换到项目根目录。
-arm_bins=(test_can_send test_can_recv test_motor_status test_motor_position)
+arm_bins=(test_can_send test_can_recv test_motor_status test_motor_position test_motor_speed)
 arm_dir=build-arm
 manifest="$arm_dir/deploy.sha256"
 
@@ -22,5 +22,5 @@ arm_snapshot() {
     (cd "$arm_dir" && sha256sum "${arm_bins[@]}") || return 1
     sha256sum CMakeLists.txt cmake/rk3588-toolchain.cmake include/*.h src/*.c \
         tests/motor_query_cli.{c,h} tests/test_can_{recv,send}.c \
-        tests/test_motor_{position,status}.c
+        tests/test_motor_{position,status,speed}.c
 }

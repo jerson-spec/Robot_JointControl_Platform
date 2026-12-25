@@ -1,8 +1,8 @@
 # 机器人关节控制平台
 
-RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查询已通过正常应答、空闲地址无应答和持续收到错误功能码三项测试。位置查询已读到驱动器返回的 `0.0°`。在板端回环测试中，程序跳过 6 字节短帧，随后从 7 字节模拟回复中解析出 `-29.1°`。真实非零角度仍待实机核对。
+RK3588 通过 Linux SocketCAN 查询 Y57 电机状态、实时位置和转速。静止时实测收到 `35 00 00 00 6B`，与驱动器屏幕的 0 rpm 一致。状态查询已通过正常应答、空闲地址无应答和持续收到错误功能码三项测试。位置查询已读到驱动器返回的 `0.0°`。在板端回环测试中，程序跳过 6 字节短帧，随后从 7 字节模拟回复中解析出 `-29.1°`。真实非零角度和运动中的转速仍待实机核对。
 
-状态和位置命令共用 [请求应答流程](docs/m2_motor_query.md)。Makefile 和 CMake 两个版本均已通过 Ubuntu 离线测试、AArch64 交叉编译及 RK3588 板端回归，覆盖正常应答、空闲地址超时、持续干扰和短帧后恢复。实验细节见 [M2 状态查询与本地回环](docs/m2_motor_status.md)、[M2 实时位置查询](docs/m2_motor_position.md) 和 [开发记录](docs/record.md)。
+三条查询命令共用 [请求应答流程](docs/m2_motor_query.md)。状态和位置的 Makefile 和 CMake 两个版本均已通过 Ubuntu 离线测试、AArch64 交叉编译及 RK3588 板端回归，覆盖正常应答、空闲地址超时、持续干扰和短帧后恢复。实验细节见 [M2 状态查询与本地回环](docs/m2_motor_status.md)、[M2 实时位置查询](docs/m2_motor_position.md)、[M2 实时转速查询](docs/m2_motor_speed.md) 和 [开发记录](docs/record.md)。
 
 ## 实机验证进度
 
@@ -10,8 +10,8 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查
 | --- | --- |
 | RK3588 ↔ PC（ZDT_CANable 1.0） | 1 Mbit/s 下完成双向收发 |
 | PC ↔ Y57_V3.0 | 读取状态和版本，使用厂家 X 上位机完成 8° 相对运动，电机转动且屏幕角度相应变化 |
-| RK3588 ↔ Y57_V3.0 | 500 kbit/s 下查询状态收到 `3A 03 6B`，查询实时位置收到 `36 00 00 00 00 00 6B` |
-| RK3588 板端双进程回环 | 状态查询在持续干扰下按时超时。位置查询拒绝短帧后继续等待，接受下一帧并只输出一次角度 |
+| RK3588 ↔ Y57_V3.0 | 500 kbit/s 下查询状态收到 `3A 03 6B`，查询实时位置收到 `36 00 00 00 00 00 6B`，静止时查询转速收到 `35 00 00 00 6B` |
+| RK3588 板端双进程回环 | 状态查询在持续干扰下按时超时。位置查询跳过短帧。转速查询拒绝越界值 500.1 rpm 后接受下一帧，仅输出一次模拟转速 `-29.1 rpm` |
 
 本次使用 57-76 长款步进电机（2 N·m）。驱动器屏幕确认运行 X 固件，设备地址为 `1`，校验字节为 `0x6B`。下文的 Y57 示例均为只读查询。
 
@@ -24,14 +24,16 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查
 | [tests/test_can_recv.c](tests/test_can_recv.c) | 阻塞接收并逐帧打印，按 `Ctrl+C` 退出 |
 | [tests/test_motor_status.c](tests/test_motor_status.c) | 发送一次状态查询，匹配回复并解析状态，等待预算为 500 ms |
 | [tests/test_motor_position.c](tests/test_motor_position.c) | 单进程发送 `36 6B`，按实际帧长解析位置，等待预算为 500 ms |
+| [tests/test_motor_speed.c](tests/test_motor_speed.c) | 单进程发送 `35 6B`，从五字节回复中解析带符号的转速，单位为 rpm |
 | [tests/motor_query_cli.c](tests/motor_query_cli.c) | 解析 ID 和帧类型，打开、关闭 CAN 设备 |
 | [include/motor_query.h](include/motor_query.h)、[src/motor_query.c](src/motor_query.c) | 发送一次请求，按固定截止时间等待，匹配完整 ID，将有效数据长度传给对应的解析回调 |
-| [include/motor_protocol.h](include/motor_protocol.h)、[src/motor_protocol.c](src/motor_protocol.c) | 校验回复，解析四个状态标志或 X 固件的实时角度 |
+| [include/motor_protocol.h](include/motor_protocol.h)、[src/motor_protocol.c](src/motor_protocol.c) | 校验回复，解析四个状态标志、X 固件的实时角度和转速 |
 | [tests/test_motor_position_parse.c](tests/test_motor_position_parse.c) | Ubuntu 本机离线解析样例，编译方法见 [位置查询记录](docs/m2_motor_position.md) |
+| [tests/test_motor_speed_parse.c](tests/test_motor_speed_parse.c) | 离线检查 X 固件的全部合法转速幅值、符号和异常输入 |
 
 ## 选择构建方式
 
-推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。这条流程已在 RK3588 上验证，四个程序均通过板端 SHA-256 校验，部署后状态和位置查询正常。
+推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。加入转速查询后，Ubuntu 三项 CTest 全部通过，五个 AArch64 程序均通过 RK3588 板端 SHA-256 校验。正式部署后，板端测试程序运行符合预期。
 
 ```sh
 bash scripts/build.sh all && bash scripts/deploy.sh --dry-run
@@ -41,7 +43,7 @@ bash scripts/build.sh all && bash scripts/deploy.sh --dry-run
 
 手工配置、构建和回归步骤见 [CMake 说明](docs/cmake.md)。下文保留 Makefile 的 `build/` 和 `/tmp/` 示例，便于对照。
 
-## 在 Ubuntu 上离线检查两个查询程序
+## 在 Ubuntu 上离线检查三个查询程序
 
 使用 GNU Make、本机 C 编译器、Linux CAN 头文件和 Python 3.7 及以上版本。在项目根目录执行以下命令，无需连接开发板。
 
@@ -49,7 +51,7 @@ bash scripts/build.sh all && bash scripts/deploy.sh --dry-run
 make check
 ```
 
-两条查询程序均应报告 `OK`。此目标将模拟收发和时钟链接到 `build/host/` 下的程序，不访问 `can0`。这些程序仅供离线测试，部署时使用 `build/` 下交叉编译的同名程序。
+位置和转速解析测试应通过，三条查询程序均应报告 `OK`。此目标将模拟收发和时钟链接到 `build/host/` 下的程序，不访问 `can0`。这些程序仅供离线测试，部署时使用 `build/` 下交叉编译的同名程序。
 
 ## 交叉编译
 
@@ -71,10 +73,11 @@ adb push build/test_can_send /tmp/test_can_send
 adb push build/test_can_recv /tmp/test_can_recv
 adb push build/test_motor_status /tmp/test_motor_status
 adb push build/test_motor_position /tmp/test_motor_position
-adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv /tmp/test_motor_status /tmp/test_motor_position'
+adb push build/test_motor_speed /tmp/test_motor_speed
+adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv /tmp/test_motor_status /tmp/test_motor_position /tmp/test_motor_speed'
 ```
 
-## 在板端读取 Y57 状态和实时位置
+## 在板端读取 Y57 状态、实时位置和转速
 
 确认开发板与驱动器的 CAN_H、CAN_L 对应连接，终端电阻已配置。以下命令在板端执行，可通过 `adb shell` 进入。使用具有网络配置权限的账户，先将 `can0` 设为这台 Y57 的实测速率。
 
@@ -114,6 +117,15 @@ echo $?
 ```
 
 一次零位实测收到 `36 00 00 00 00 00 6B`，输出 `ret = 0` 和 `angle = 0.0°`，进程退出码为 `0`。`ret` 表示当前帧的解析结果。若收到同 ID 的无效帧，程序会继续等待，只有解析成功才打印角度。详见 [位置查询实测与长度错误排查](docs/m2_motor_position.md)。
+
+### 单进程查询实时转速
+
+```sh
+/tmp/test_motor_speed 100 1
+echo $?
+```
+
+回复格式为 `35 SS VH VL 6B`。`SS` 取 `00` 或 `01` 表示正负，后两字节按大端拼成幅值。X 固件以 0.1 rpm 为单位，解析器接受 `0x0000` 到 `0x1388`。静止时预期输出 `rpm = 0.0 rpm`，成功退出码为 `0`。真实非零转速仍待运动实验核对。
 
 ### 分开收发，核对状态原始帧
 

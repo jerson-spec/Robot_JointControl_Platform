@@ -2,6 +2,9 @@
 
 #include "motor_protocol.h"
 
+/*
+* like: 0x3A, 0x03, 0x6B -> 0x03 字节八位分别对应七个状态标志，加一个保留位
+*/
 int parse_motor_status(const uint8_t *data, size_t len, motor_status_t *motor)
 {
     if (!data || !motor)
@@ -27,6 +30,9 @@ int parse_motor_status(const uint8_t *data, size_t len, motor_status_t *motor)
     return 0;
 }
 
+/*
+* like: 0x36, 0x01, 0x00, 0x00, 0x01, 0x23, 0x6B -> -29.1°
+*/
 int parse_motor_position(const uint8_t *data, size_t len, double *angle)
 {
     if (!data || !angle) {
@@ -54,3 +60,35 @@ int parse_motor_position(const uint8_t *data, size_t len, double *angle)
     *angle = (data[1] == 0x01) ? -(double)value / 10.0 : (double)value / 10.0;
     return 0;
 }
+
+/*
+* like: 0x35, 0x01, 0x01, 0x23, 0x6B -> -29.1 rpm
+* range: 0x0000～0x1388
+*/
+int parse_motor_speed(const uint8_t *data, size_t len, double *rpm)
+{
+	if (!data || !rpm)
+        return -1;
+	if (len != 5) {
+        fprintf(stderr, "rx frame nums(%zu) error\n", len);
+        return -1;
+    }
+	 if (data[0] != MOTOR_SPEED || data[4] != MOTOR_CHECK_BYTE) {
+        fprintf(stderr, "function(0x%x) or check(0x%x) byte error!\n", data[0], data[4]);
+        return -1;
+    }
+    if (data[1] != 0x00 && data[1] != 0x01) {
+        fprintf(stderr, "sign byte(0x%x) error!\n", data[1]);
+        return -1;
+    }
+
+    uint16_t value = ((uint16_t)data[2] << 8) |
+                     ((uint16_t)data[3]);
+	if(value > 0x1388){
+		fprintf(stderr,"value(0x%x) parsed error!, expected: 0x0000~0x1388\n",value);
+		return -1;
+	}
+    *rpm = (data[1] == 0x01) ? -(double)value / 10.0 : (double)value / 10.0;
+    return 0;
+}
+

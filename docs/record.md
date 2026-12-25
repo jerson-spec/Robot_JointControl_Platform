@@ -293,5 +293,15 @@
 
 #  [ build(scripts): automate native testing, RK3588 cross-compilation and verified ADB deployment ] ——26_12_25
 
-- 引入脚本文件 arm_artifacts.sh（针对 build-arm 检查构建出来的文件类型（是否为 ARM aarch64）并生成全部文件哈希校验的一个模块脚本，由其他程序（下面的 build.sh 里的 build_arm 情况、deploy.sh 、tests 目录下的 check_arm_artifacts.sh 脚本）引入）、build.sh（构建脚本，可选择 host、arm、all 构建，并提供 --help 打印帮助信息）、deploy.sh （部署脚本，可选择 --dry-run（只再检查一遍推送前文件哈希，不实际创建板端 cmake 文件和执行推送）和 --help 打印帮助信息，默认执行推送：推送前检查完哈希后检查连接板端，检查完后创建板端 cmake 文件，执行推送将可执行文件推送到临时目录下，再次检查哈希校验，通过后添加可执行文件执行权限，再移动到 cmake 目录下，删除临时目录）；——关于 tests 目录下的 check_arm_artifacts.sh 脚本，可以认为是验证 arm-artifacts.sh 检查文件类型脚本功能的脚本，具体解释见 obsidian；
+- 引入脚本文件 arm_artifacts.sh（针对 build-arm 检查构建出来的文件类型（是否为 ARM aarch64）并生成全部文件哈希校验的一个模块脚本，由其他程序（下面的 build.sh 里的 build_arm 情况、deploy.sh 、tests 目录下的 check_arm_artifacts.sh 脚本）引入）、build.sh（构建脚本，可选择 host、arm、all 构建，并提供 --help 打印帮助信息）、deploy.sh （部署脚本，可选择 --dry-run（只再检查一遍推送前文件哈希，不实际创建板端 cmake 文件和执行推送）和 --help 打印帮助信息，默认执行推送：推送前检查完哈希后检查连接板端，检查完后创建板端 cmake 文件，执行推送将可执行文件推送到临时目录下，再次检查哈希校验，通过后添加可执行文件执行权限，再移动到 cmake 目录下，删除临时目录）；——关于 tests 目录下的 check_arm_artifacts.sh 脚本，可以认为是验证 arm-artifacts.sh （检查文件类型）脚本作用的脚本，对实际项目没有直接性的帮助，可以不过度关注，具体解释见 obsidian；
 
+  code -> git:
+  ```
+  build(scripts): automate native testing, RK3588 cross-compilation and verified ADB deployment
+  ```
+
+
+
+
+
+- 接下来进入 0x35 0x6B 转速查询，
