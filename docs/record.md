@@ -302,6 +302,36 @@
 
 
 
+# [ Add real-time speed query with range validation and regression coverage ]——26_12_25
+
+- 接下来进入 0x35 0x6B 转速查询，首先先用 test_can_send，recv 函数简单测一下，发送 35 6B 收到 35 00 00 00 6b，接下来编写程序：这部分受益于之前的重构：直接在 motor_protocol.c 中添加对应的 parse_motor_speed 解析函数，查找手册，实现对应将 0x35, 0x01, 0x01, 0x23, 0x6B -> -29.1 rpm 的程序处理，同时注意 range: 0x0000～0x1388，所以要在代码里限定一下，做完这些工作就完成一大半了。剩下的是：motor_protocol.h 增加声明；修改 CMakelists 和 Makefile（前者我修改的，后者交给 ai ，因为后者基本是半弃用了）；修改离线测试脚本 check_queries.py 和  query_fixture.c （这部分 ai 实现）增加对 0x35 这种命令码情况的处理；修改 arm_artifacts.sh、build.sh 脚本把 test_motor_speed 增加进去使得可以自动编译、adb 推到板子；之后再注意一些细节问题即可，例如 uint32_t 改成 uint16_t 更合适、打印信息单位改成 rpm 等，编译上板，实验现象符合预期，打印出 0 rpm, ret = 0 ,echo $? 为 0；
+
+- 接下来 ai 又给我添加了一个协议解析验证的程序 test_motor_speed_parse.c ，分别针对 0x0000~0x1388 全部 5000 种情况（实际正负号的情况都考虑到，一共是 10000 种情况）的解析验证、特意构造的几组错误数据的解析、解析失败后的处理、传的各个参数错误等多种情况进行验证，验证我们的程序是否能针对这些情况都作出正确的处理判断；之后将这个测试程序像之前的 test_motor_position_parse.c 程序一样写进 CMakelists 中，add_executable() 后再写进 add_test() 中，之后在 Vm 上执行 make host，调用到 ctest 命令验证这两个程序的功能，如果最后成功 return 0，则两项均显示 passed；
+
+  code -> git:
+
+  ```
+  Add real-time speed query with range validation and regression coverage
+  ```
 
 
-- 接下来进入 0x35 0x6B 转速查询，
+
+#  [ feat(logging): add runtime debug control for CAN and motor queries ]——26_12_25
+
+- 接下来增加日志消息的处理，其实就是用 `MOTOR_DEBUG ` 封装了 fprintf(stderr, ...); 的实现，之后将原来的无关紧要的部分错误信息打印 fprintf(stderr,....) 替换成`MOTOR_DEBUG（...）`，再根据命令行参数是否传入 `--debug` 决定是否开启`MOTOR_DEBUG（...）`中的 fprintf 打印 （`MOTOR_DEBUG（...）`函数在替换 ... 为 fprintf(stderr, ...)之前还有一个 `if (motor_debug_enabled())`的判断，仅当命令行中指定传入了 `--debug`时才设置布尔值 debug 为 TRUE，之后`    motor_set_debug(debug);`根据这个 debug 设置 `motor_log.c`文件内的布尔值 debug_enabled，之后程序中调用`motor_debug_enabled()`时对这个文件作用域布尔值 debug_enabled 作判断），若没有开启，则这些错误信息被过滤掉并不显示；
+
+- 另外还有原始数据的打印 `can_print_frame(stderr, &rx)`（位于 `can_print.c`），仅当 `if (motor_debug_enabled())`为真也就是我们手动设置了 `--debug`时才执行，解析、排版并打印接收到的原始数据包（这个数据包 id 解析、排版、最后打印干的事和原来写在 `test_can_recv `中的实现一模一样，这里相当于把他抽出来单独成一个函数供其他程序调用。这样进一步解耦，有助于我们在实现接收数据的同时拒绝打印出原始数据包）；另外这里可以看到数据包最后和上面的错误信息处理一样也是打印到 stderr，是一种约定（我们希望 stdout 只打印出我们想要的解析后的数据结果，至于其余的无关紧要的报错、原始数据包等信息就放到 stderr 里（放到 stderr 里未必就表示是错误信息），这样分工二者的职责更加明确和清晰）；
+
+- 另外顺便改造了一下 `test_can_recv.c` 函数，如上把接收数据包解析、排版、打印的部分抽出来，之后只调用 `can_print_frame(stdout, &frame); `这个函数接口即可（注意这里没有 `if（motor_debug_enabled()`）判断，因为这是专为“接收”而设计的测试程序；这同时解释了为什么这里把数据打印到 stdout），之后 `if (fflush(stdout) == EOF) perror("fflush");` 刷新 stdout——（`fflush(stdout)`：强制刷新标准输出流 `stdout` 的缓冲区，把缓冲区里还没写出的数据立即写到对应的文件/终端/管道；`stdout` 在终端通常是行缓冲，在文件或管道中通常是全缓冲，所以有些输出可能还留在缓冲区里，`fflush(stdout)` 就是强制把它写出去）；
+
+- 做了以上这些个修改后结构发生变化，需要修改 CMakelists、Makefile；另外由于引入了`--debug`的情况，check_queries.py 也需要做一番修改。以上这些文件修改均交由 ai 完成，并不困难，具体细节可查看 diff 了解； 
+
+  code -> git:
+
+  ```
+  feat(logging): add runtime debug control for CAN and motor queries
+  ```
+
+  
+
+​	

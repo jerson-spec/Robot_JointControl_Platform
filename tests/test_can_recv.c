@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-#include "can.h"
+#include "can_print.h"
 
 int main(int argc,char**argv)
 {
@@ -25,6 +25,9 @@ int main(int argc,char**argv)
 			can_close(&can);
 			return -1;
 		}
+		can_print_frame(stdout, &frame);
+		if (fflush(stdout) == EOF)
+			perror("fflush");
 	}
 	
 	return 0;

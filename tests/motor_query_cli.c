@@ -2,7 +2,9 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
+#include "motor_log.h"
 #include "motor_query_cli.h"
 
 static int parse_ul(const char *s, int base, unsigned long max, unsigned long *out)
@@ -22,8 +24,9 @@ static int parse_ul(const char *s, int base, unsigned long max, unsigned long *o
 int run_motor_query(int argc, char **argv, uint8_t command,
                     motor_reply_fn parse_reply, void *result)
 {
-    if (argc != 3) {
-        printf("Usage: %s <id> <0/1>\n", argv[0]);
+    bool debug = argc == 4 && strcmp(argv[3], "--debug") == 0;
+    if (argc != 3 && !debug) {
+        fprintf(stderr, "Usage: %s <id> <0/1> [--debug]\n", argv[0]);
         return -1;
     }
 
@@ -43,6 +46,7 @@ int run_motor_query(int argc, char **argv, uint8_t command,
     if (extended)
         id |= CAN_EFF_FLAG;
 
+    motor_set_debug(debug);
     can_t can;
     can_init(&can);
     int ret = can_open(&can);

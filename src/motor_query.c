@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <time.h>
 
+#include "can_print.h"
+#include "motor_log.h"
 #include "motor_protocol.h"
 #include "motor_query.h"
 
@@ -69,12 +71,16 @@ int motor_query(can_t *can, canid_t id, uint8_t command,
         struct can_frame rx;
         if (can_recv_frame(can, &rx) < 0)
             return -1;
+        if (motor_debug_enabled())
+            can_print_frame(stderr, &rx);
         if (rx.can_id != tx.can_id) {
-            fprintf(stderr, "rx frame id: %x != tx frame id: %x\n", rx.can_id, tx.can_id);
+            MOTOR_DEBUG("rx frame id: %x != tx frame id: %x\n", rx.can_id, tx.can_id);
             continue;
         }
 
-        if (parse_reply(rx.data, rx.can_dlc, result) == 0)
+        int ret = parse_reply(rx.data, rx.can_dlc, result);
+        MOTOR_DEBUG("ret   = %d\n", ret);
+        if (ret == 0)
             return 0;
     }
 }

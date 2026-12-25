@@ -32,7 +32,7 @@ RK3588 已完成分进程收发、离线解析、单进程零位查询和短帧�
 
 ```sh
 mkdir -p build
-gcc -Wall -Wextra -g -Iinclude tests/test_motor_position_parse.c src/motor_protocol.c -o build/test_motor_position_parse
+gcc -Wall -Wextra -g -Iinclude tests/test_motor_position_parse.c src/motor_protocol.c src/motor_log.c -o build/test_motor_position_parse
 ./build/test_motor_position_parse
 ```
 

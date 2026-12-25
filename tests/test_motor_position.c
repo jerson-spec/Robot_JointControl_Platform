@@ -5,9 +5,7 @@
 
 static int position_reply(const uint8_t *data, size_t len, void *result)
 {
-    int ret = parse_motor_position(data, len, result);
-    printf("ret   = %d\n", ret);
-    return ret;
+    return parse_motor_position(data, len, result);
 }
 
 int main(int argc, char **argv)

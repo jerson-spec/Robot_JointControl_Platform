@@ -39,7 +39,11 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
     ++sends;
     fprintf(stderr, "fixture: tx=%08x/%u/%02x%02x\n", frame->can_id,
             (unsigned)frame->can_dlc, frame->data[0], frame->data[1]);
-    return scenario("send_error") ? -1 : 0;
+    if (scenario("send_error")) {
+        fprintf(stderr, "can write error\n");
+        return -1;
+    }
+    return 0;
 }
 
 int clock_gettime(int clock_id, struct timespec *ts)
@@ -72,8 +76,10 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
 {
     (void)can;
     ++reads;
-    if (scenario("read_error"))
+    if (scenario("read_error")) {
+        fprintf(stderr, "can read error\n");
         return -1;
+    }
 
     const struct can_frame status = {
         .can_dlc = 3, .data = {0x3a, 3, 0x6b}

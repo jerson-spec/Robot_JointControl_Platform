@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "motor_log.h"
 #include "motor_protocol.h"
 
 /*
@@ -10,15 +11,15 @@ int parse_motor_status(const uint8_t *data, size_t len, motor_status_t *motor)
     if (!data || !motor)
         return -1;
     if (len != 3) {
-        fprintf(stderr, "rx frame nums(%zu) error\n", len);
+        MOTOR_DEBUG("rx frame nums(%zu) error\n", len);
         return -1;
     }
     if (data[0] != MOTOR_STATUS) {
-        fprintf(stderr, "rx frame data0(%x) error\n", data[0]);
+        MOTOR_DEBUG("rx frame data0(%x) error\n", data[0]);
         return -1;
     }
     if (data[2] != MOTOR_CHECK_BYTE) {
-        fprintf(stderr, "rx frame data2(%x) error\n", data[2]);
+        MOTOR_DEBUG("rx frame data2(%x) error\n", data[2]);
         return -1;
     }
 
@@ -40,15 +41,15 @@ int parse_motor_position(const uint8_t *data, size_t len, double *angle)
         return -1;
     }
     if (len != 7) {
-        fprintf(stderr, "len(%zu) error!, expected: 7\n", len);
+        MOTOR_DEBUG("len(%zu) error!, expected: 7\n", len);
         return -1;
     }
     if (data[0] != MOTOR_POSITION || data[6] != MOTOR_CHECK_BYTE) {
-        fprintf(stderr, "function(0x%x) or check(0x%x) byte error!\n", data[0], data[6]);
+        MOTOR_DEBUG("function(0x%x) or check(0x%x) byte error!\n", data[0], data[6]);
         return -1;
     }
     if (data[1] != 0x00 && data[1] != 0x01) {
-        fprintf(stderr, "sign byte(0x%x) error!\n", data[1]);
+        MOTOR_DEBUG("sign byte(0x%x) error!\n", data[1]);
         return -1;
     }
 
@@ -70,22 +71,22 @@ int parse_motor_speed(const uint8_t *data, size_t len, double *rpm)
 	if (!data || !rpm)
         return -1;
 	if (len != 5) {
-        fprintf(stderr, "rx frame nums(%zu) error\n", len);
+        MOTOR_DEBUG("rx frame nums(%zu) error\n", len);
         return -1;
     }
 	 if (data[0] != MOTOR_SPEED || data[4] != MOTOR_CHECK_BYTE) {
-        fprintf(stderr, "function(0x%x) or check(0x%x) byte error!\n", data[0], data[4]);
+        MOTOR_DEBUG("function(0x%x) or check(0x%x) byte error!\n", data[0], data[4]);
         return -1;
     }
     if (data[1] != 0x00 && data[1] != 0x01) {
-        fprintf(stderr, "sign byte(0x%x) error!\n", data[1]);
+        MOTOR_DEBUG("sign byte(0x%x) error!\n", data[1]);
         return -1;
     }
 
     uint16_t value = ((uint16_t)data[2] << 8) |
                      ((uint16_t)data[3]);
 	if(value > 0x1388){
-		fprintf(stderr,"value(0x%x) parsed error!, expected: 0x0000~0x1388\n",value);
+		MOTOR_DEBUG("value(0x%x) parsed error!, expected: 0x0000~0x1388\n",value);
 		return -1;
 	}
     *rpm = (data[1] == 0x01) ? -(double)value / 10.0 : (double)value / 10.0;

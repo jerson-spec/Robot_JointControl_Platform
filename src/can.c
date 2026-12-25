@@ -13,7 +13,6 @@
 #include "can.h"
 
 #define can_device "can0"
-#define buf_size 255
 
 void can_init(can_t *can)
 {
@@ -94,51 +93,17 @@ static int can_write(can_t *can, const struct can_frame *frame)
 }
 
 static int can_read(can_t *can, struct can_frame *frame)
-{	
-	int ret;
-	char buf[buf_size];
-	FILE* out = stdout;
-	int n,i;
-	
-	/* read */
-	ret = read(can->fd, frame, sizeof(*frame));
-	if(ret < 0){
-		perror("read");
-		return -1;
-	}
-	if(ret == sizeof(*frame)){
-		if(frame->can_id & CAN_EFF_FLAG)
-			n = snprintf(buf, buf_size, "%08x  ", frame->can_id & CAN_EFF_MASK);
-		else
-			n = snprintf(buf, buf_size, "%08x  ", frame->can_id & CAN_SFF_MASK);
-
-		if(frame->can_id & CAN_RTR_FLAG){
-			snprintf(buf + n, buf_size - n, "remote frame");
-			goto flush;
-		}
-		if(frame->can_id & CAN_ERR_FLAG){
-			snprintf(buf + n, buf_size - n, "error frame");
-			goto flush;
-		}
-		
-		n += snprintf(buf + n, buf_size - n, "[%03d]  ", frame->can_dlc);
-		
-		for(i = 0; i < frame->can_dlc; i++){
-			n += snprintf(buf + n, buf_size - n, "%02x ", frame->data[i]);
-		}
-flush:
-		fprintf(out, "%s\n", buf);
-		if(fflush(out) < 0){
-			perror("fflush");
-		}
-	}
-	else {
-	    fprintf(stderr, "short read: got %d bytes, expected %zu\n",
-	            ret, sizeof(*frame));
-	    return -1;
-	}
-
-	return  0;
+{
+    ssize_t ret = read(can->fd, frame, sizeof(*frame));
+    if (ret < 0) {
+        perror("read");
+        return -1;
+    }
+    if ((size_t)ret != sizeof(*frame)) {
+        fprintf(stderr, "short read: got %zd bytes, expected %zu\n", ret, sizeof(*frame));
+        return -1;
+    }
+    return 0;
 }
 
 int can_open(can_t *can)
