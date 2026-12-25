@@ -31,7 +31,15 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态和实时位置。状态查
 
 ## 选择构建方式
 
-使用 CMake 时，按 [CMake 构建、部署与验收说明](docs/cmake.md) 操作。本机测试产物位于 `build-host/`，板端程序从 `build-arm/` 部署至 `/robot_platform/cmake/`。下文保留 Makefile 的 `build/` 和 `/tmp/` 示例，便于对照。
+推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。这条流程已在 RK3588 上验证，四个程序均通过板端 SHA-256 校验，部署后状态和位置查询正常。
+
+```sh
+bash scripts/build.sh all && bash scripts/deploy.sh --dry-run
+```
+
+预检只检查本地文件。确认目标板后运行 `bash scripts/deploy.sh`，程序会安装到 `/robot_platform/cmake/`。脚本不会启动程序。复用下文板端示例时，将程序路径中的 `/tmp/` 换成 `/robot_platform/cmake/`。
+
+手工配置、构建和回归步骤见 [CMake 说明](docs/cmake.md)。下文保留 Makefile 的 `build/` 和 `/tmp/` 示例，便于对照。
 
 ## 在 Ubuntu 上离线检查两个查询程序
 

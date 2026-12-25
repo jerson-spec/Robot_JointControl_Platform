@@ -226,6 +226,9 @@
 
   具体代码改变自己去看一眼程序就懂了，关键在于函数指针的运用（这一部分之前就已经了解了，所以代码阅读起来并不困难）；
 
+  **这里做简要概述：**
+  `test_motor_*.c` 等各电机相关参数查询程序，只需要在其中调用 `motor_query_cli` 文件中的 `run_motor_query` 函数接口并提供协议解析函数接口（用一个函数例如`position_reply`包裹住协议解析函数例如 `parse_motor_position`（统一放在 `motor_protocol.c`），将该函数作为参数传给 `run_motor_query` ）即可，`run_motor_query`  的形式：`int run_motor_query(int argc, char **argv, uint8_t command, motor_reply_fn parse_reply, void *result)`，之后函数中根据传入的 argc,argv 对应解析 id 并完成 can 设备的初始化、socket 工作，之后调用查询函数 `motor_query` （位于 `motor_query.c`），`motor_query`的形式：`motor_query(&can, id, command, parse_reply, result)`，分别对应：做好相应工作的 can 结构体、处理后的 id，原封不动的希望发送的功能码、封装协议解析函数的函数的接口、承载结果的 void* 指针， `motor_query` 函数中负责（根据处理后的 id 和我们希望发送的查询功能码）拼接发送帧、调用 `can_send_frame`（不管是真机的还是我们伪造测试提供的）发送数据、poll 接收数据、判断接收数据 id 、调用我们提供的协议解析函数 `parse_reply`，形式（由我们定义，但一般：`parse_reply(rx.data, rx.can_dlc, result)`)，之后调用到具体的位于`motor_protocol.c` 下的解析函数完成数据解析，将结果返给 result，`test_motor_*` 主函数中再将结果（处理完的 result ）对应打印出来；
+  
   code -> git:
   
   ```
@@ -263,7 +266,7 @@
   
   
 
-#  [ build(cmake): add native testing and RK3588 cross-compilation support ]——26_12_24
+#    [ build(cmake): add native testing and RK3588 cross-compilation support ]——26_12_24
 
 - 引入 CMakelists 和对应的编译工具链配置文件 rk3588-toolchain.cmake，可以替代之前的 Makefile，同样能实现分开构建本机程序与板端程序；
 
@@ -275,9 +278,20 @@
   build(cmake): add native testing and RK3588 cross-compilation support
   ```
 
-  
+  ```
+  docs: document CMake builds and record update
+  ```
+  ```
+  docs: record successful CMake build and RK3588 regression validation
+  ```
+   ```
+   tag: milestone/m2-status-position 
+   ```
 
-  
 
-  
+
+
+#  [ build(scripts): automate native testing, RK3588 cross-compilation and verified ADB deployment ] ——26_12_25
+
+- 引入脚本文件 arm_artifacts.sh（针对 build-arm 检查构建出来的文件类型（是否为 ARM aarch64）并生成全部文件哈希校验的一个模块脚本，由其他程序（下面的 build.sh 里的 build_arm 情况、deploy.sh 、tests 目录下的 check_arm_artifacts.sh 脚本）引入）、build.sh（构建脚本，可选择 host、arm、all 构建，并提供 --help 打印帮助信息）、deploy.sh （部署脚本，可选择 --dry-run（只再检查一遍推送前文件哈希，不实际创建板端 cmake 文件和执行推送）和 --help 打印帮助信息，默认执行推送：推送前检查完哈希后检查连接板端，检查完后创建板端 cmake 文件，执行推送将可执行文件推送到临时目录下，再次检查哈希校验，通过后添加可执行文件执行权限，再移动到 cmake 目录下，删除临时目录）；——关于 tests 目录下的 check_arm_artifacts.sh 脚本，可以认为是验证 arm-artifacts.sh 检查文件类型脚本功能的脚本，具体解释见 obsidian；
 
