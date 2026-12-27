@@ -19,7 +19,8 @@ PRINT_SRC := src/can_print.c
 PRINT_HDR := include/can_print.h
 QUERY_SRC := $(PRINT_SRC) src/motor_log.c src/motor_query.c src/motor_protocol.c tests/motor_query_cli.c
 QUERY_HDR := $(PRINT_HDR) include/motor_log.h include/motor_query.h include/motor_protocol.h tests/motor_query_cli.h
-QUERIES := test_motor_status test_motor_position test_motor_speed
+SINGLE_QUERIES := test_motor_status test_motor_position test_motor_speed
+QUERIES := $(SINGLE_QUERIES) test_motor_feedback
 QUERY_BINS := $(addprefix $(BUILD_DIR)/,$(QUERIES))
 
 .PHONY: all clean check
@@ -43,7 +44,8 @@ HOST_PARSERS := $(addprefix $(HOST_DIR)/,test_motor_position_parse test_motor_sp
 check: $(HOST_PARSERS) $(HOST_QUERIES)
 	$(HOST_DIR)/test_motor_position_parse
 	$(HOST_DIR)/test_motor_speed_parse
-	python3 tests/check_queries.py $(HOST_QUERIES)
+	python3 tests/check_queries.py $(addprefix $(HOST_DIR)/,$(SINGLE_QUERIES))
+	python3 tests/check_feedback.py $(HOST_DIR)/test_motor_feedback
 
 $(HOST_PARSERS): $(HOST_DIR)/%: tests/%.c src/motor_protocol.c include/motor_protocol.h src/motor_log.c include/motor_log.h | $(HOST_DIR)
 	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g -o $@ $(filter %.c,$^)

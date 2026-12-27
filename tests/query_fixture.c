@@ -1,6 +1,7 @@
 /* 仅用于离线测试。用可控的时钟和帧序列运行真实命令入口。 */
 #include <errno.h>
 #include <poll.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,12 +9,14 @@
 
 #include "can.h"
 
-static int elapsed_ms, sends, reads, polls;
+static int elapsed_ms, sends, reads;
+static int polls, request_reads;
 static struct can_frame request;
+static const char *current;
+static int feedback;
 
 static int scenario(const char *name)
 {
-    const char *current = getenv("QUERY_CASE");
     return current && strcmp(current, name) == 0;
 }
 
@@ -37,6 +40,14 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
     (void)can;
     request = *frame;
     ++sends;
+    /* 等待上限和首帧故障按请求计算，收发次数与模拟时间按进程累计。 */
+    polls = request_reads = 0;
+    current = getenv("QUERY_CASE");
+    feedback = scenario("feedback");
+    if (feedback) {
+        const char *at = getenv("QUERY_AT");
+        current = at && atoi(at) == sends ? getenv("QUERY_FAULT") : NULL;
+    }
     fprintf(stderr, "fixture: tx=%08x/%u/%02x%02x\n", frame->can_id,
             (unsigned)frame->can_dlc, frame->data[0], frame->data[1]);
     if (scenario("send_error")) {
@@ -76,6 +87,7 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
 {
     (void)can;
     ++reads;
+    ++request_reads;
     if (scenario("read_error")) {
         fprintf(stderr, "can read error\n");
         return -1;
@@ -97,6 +109,24 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
     default: return -1;
     }
     frame->can_id = request.can_id;
+    if (feedback) {
+        /* 第 n 轮的状态字为 n，角度为 n°，转速为 -2n rpm，便于查出旧值复用。 */
+        int round_no = (sends - 1) / 3 + 1;
+        switch (request.data[0]) {
+        case 0x3a:
+            frame->data[1] = (uint8_t)round_no;
+            break;
+        case 0x36:
+            frame->data[1] = 0;
+            frame->data[4] = 0;
+            frame->data[5] = (uint8_t)(round_no * 10);
+            break;
+        case 0x35:
+            frame->data[2] = 0;
+            frame->data[3] = (uint8_t)(round_no * 20);
+            break;
+        }
+    }
     if (scenario("stalled"))
         frame->data[1] = 0xfc;
     if (scenario("zero"))
@@ -116,7 +146,7 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
     }
     if (scenario("noise"))
         frame->data[0] = 0x1f;
-    if (reads == 1) {
+    if (request_reads == 1) {
         if (scenario("over_limit")) {
             frame->data[2] = 0x13;
             frame->data[3] = 0x89;

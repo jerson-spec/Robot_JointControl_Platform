@@ -25,7 +25,8 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态、实时位置和转速。
 | [tests/test_motor_status.c](tests/test_motor_status.c) | 发送一次状态查询，匹配回复并解析状态，等待预算为 500 ms |
 | [tests/test_motor_position.c](tests/test_motor_position.c) | 单进程发送 `36 6B`，按实际帧长解析位置，等待预算为 500 ms |
 | [tests/test_motor_speed.c](tests/test_motor_speed.c) | 单进程发送 `35 6B`，从五字节回复中解析带符号的转速，单位为 rpm |
-| [tests/motor_query_cli.c](tests/motor_query_cli.c) | 解析 ID 和帧类型，打开、关闭 CAN 设备 |
+| [tests/test_motor_feedback.c](tests/test_motor_feedback.c) | 复用一个 CAN 句柄，按状态、位置、转速的顺序连续查询 10 轮，详见 [顺序采集回归](docs/m2_motor_query.md#连续反馈采集) |
+| [tests/motor_query_cli.c](tests/motor_query_cli.c) | 共用 ID、帧类型和日志参数解析，管理单次查询的设备开关 |
 | [include/motor_query.h](include/motor_query.h)、[src/motor_query.c](src/motor_query.c) | 发送一次请求，按固定截止时间等待，匹配完整 ID，将有效数据长度传给对应的解析回调 |
 | [include/motor_protocol.h](include/motor_protocol.h)、[src/motor_protocol.c](src/motor_protocol.c) | 校验回复，解析四个状态标志、X 固件的实时角度和转速 |
 | [tests/test_motor_position_parse.c](tests/test_motor_position_parse.c) | Ubuntu 本机离线解析样例，编译方法见 [位置查询记录](docs/m2_motor_position.md) |
@@ -33,7 +34,7 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态、实时位置和转速。
 
 ## 选择构建方式
 
-推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。日志改动前的转速版本已在 Ubuntu 验证，三项 CTest 全部通过，五个 AArch64 程序均通过 RK3588 板端 SHA-256 校验。正式部署后，板端测试程序运行符合预期。
+推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。加入连续采集后，Ubuntu CTest **4/4 通过**，包括[单句柄连续查询 10 轮](docs/m2_motor_query.md#连续反馈采集)。当前按顺序立即查询，尚未加入 1 Hz 调度。六程序的交叉编译、部署和板端采集仍待验证。
 
 ```sh
 bash scripts/build.sh all && bash scripts/deploy.sh --dry-run
@@ -43,7 +44,7 @@ bash scripts/build.sh all && bash scripts/deploy.sh --dry-run
 
 手工配置、构建和回归步骤见 [CMake 说明](docs/cmake.md)。下文保留 Makefile 的 `build/` 和 `/tmp/` 示例，便于对照。
 
-## 在 Ubuntu 上离线检查三个查询程序
+## 在 Ubuntu 上离线检查单次查询和连续采集
 
 使用 GNU Make、本机 C 编译器、Linux CAN 头文件和 Python 3.7 及以上版本。在项目根目录执行以下命令，无需连接开发板。
 
@@ -51,7 +52,7 @@ bash scripts/build.sh all && bash scripts/deploy.sh --dry-run
 make check
 ```
 
-位置和转速解析测试应通过，三条查询程序均应报告 `OK`。此目标将模拟收发和时钟链接到 `build/host/` 下的程序，不访问 `can0`。这些程序仅供离线测试，部署时使用 `build/` 下交叉编译的同名程序。
+位置和转速解析测试应通过，三条单次查询和连续采集程序均应报告 `OK`。此目标将模拟收发和时钟链接到 `build/host/` 下的程序，不访问 `can0`。这些程序仅供离线测试，部署时使用 `build/` 下交叉编译的同名程序。
 
 ## 交叉编译
 
@@ -74,7 +75,8 @@ adb push build/test_can_recv /tmp/test_can_recv
 adb push build/test_motor_status /tmp/test_motor_status
 adb push build/test_motor_position /tmp/test_motor_position
 adb push build/test_motor_speed /tmp/test_motor_speed
-adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv /tmp/test_motor_status /tmp/test_motor_position /tmp/test_motor_speed'
+adb push build/test_motor_feedback /tmp/test_motor_feedback
+adb shell 'chmod +x /tmp/test_can_send /tmp/test_can_recv /tmp/test_motor_status /tmp/test_motor_position /tmp/test_motor_speed /tmp/test_motor_feedback'
 ```
 
 ## 在板端读取 Y57 状态、实时位置和转速
@@ -92,7 +94,7 @@ ip -details link show can0
 
 [日志控制验收已通过](docs/m2_motor_query.md#rk3588-独立收帧与管道刷新已通过)。Ubuntu 三项 CTest 全部通过。RK3588 上已验证转速查询的两种输出模式，独立运行的 `test_can_recv | cat` 能立即显示请求和回复。
 
-三个查询程序默认只把成功结果写到标准输出。超时、通信错误和参数错误始终写到标准错误。排查丢帧或拒帧时，在命令末尾加 `--debug`，例如 `/tmp/test_motor_speed 100 1 --debug`。原始接收帧、拒帧原因及解析返回值也写到标准错误。独立的 `test_can_recv` 始终逐帧显示并刷新。
+单次查询和连续采集程序默认只把成功结果写到标准输出。超时、通信错误和参数错误始终写到标准错误。排查丢帧或拒帧时，在命令末尾加 `--debug`，例如 `/tmp/test_motor_speed 100 1 --debug`。原始接收帧、拒帧原因及解析返回值也写到标准错误。独立的 `test_can_recv` 始终逐帧显示并刷新。
 
 ### 单进程查询状态
 

@@ -3,11 +3,6 @@
 #include "motor_protocol.h"
 #include "motor_query_cli.h"
 
-static int speed_reply(const uint8_t *data, size_t len, void *result)
-{
-    return parse_motor_speed(data, len, result);
-}
-
 int main(int argc, char **argv)
 {
     double rpm;

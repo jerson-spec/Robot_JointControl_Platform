@@ -58,7 +58,7 @@ target_link_libraries(motor_query PUBLIC motor_protocol can_transport)
 add_library(motor_query_cli STATIC tests/motor_query_cli.c)
 target_link_libraries(motor_query_cli PUBLIC motor_query)
 
-foreach(tool IN ITEMS test_motor_status test_motor_position test_motor_speed)
+foreach(tool IN ITEMS test_motor_status test_motor_position test_motor_speed test_motor_feedback)
     add_executable(${tool} tests/${tool}.c)
     target_link_libraries(${tool} PRIVATE motor_query_cli)
 endforeach()
@@ -69,4 +69,7 @@ if(NOT CMAKE_CROSSCOMPILING)
                 $<TARGET_FILE:test_motor_status>
                 $<TARGET_FILE:test_motor_position>
                 $<TARGET_FILE:test_motor_speed>)
+    add_test(NAME feedback_regression
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_feedback.py"
+                $<TARGET_FILE:test_motor_feedback>)
 endif()

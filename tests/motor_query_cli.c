@@ -21,8 +21,7 @@ static int parse_ul(const char *s, int base, unsigned long max, unsigned long *o
     return 0;
 }
 
-int run_motor_query(int argc, char **argv, uint8_t command,
-                    motor_reply_fn parse_reply, void *result)
+int parse_motor_query_args(int argc, char **argv, canid_t *id)
 {
     bool debug = argc == 4 && strcmp(argv[3], "--debug") == 0;
     if (argc != 3 && !debug) {
@@ -42,11 +41,21 @@ int run_motor_query(int argc, char **argv, uint8_t command,
         return -1;
     }
 
-    canid_t id = (canid_t)value;
+    *id = (canid_t)value;
     if (extended)
-        id |= CAN_EFF_FLAG;
+        *id |= CAN_EFF_FLAG;
 
     motor_set_debug(debug);
+    return 0;
+}
+
+int run_motor_query(int argc, char **argv, uint8_t command,
+                    motor_reply_fn parse_reply, void *result)
+{
+    canid_t id;
+    if (parse_motor_query_args(argc, argv, &id) < 0)
+        return -1;
+
     can_t can;
     can_init(&can);
     int ret = can_open(&can);

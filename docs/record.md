@@ -304,7 +304,7 @@
 
 # [ Add real-time speed query with range validation and regression coverage ]——26_12_25
 
-- 接下来进入 0x35 0x6B 转速查询，首先先用 test_can_send，recv 函数简单测一下，发送 35 6B 收到 35 00 00 00 6b，接下来编写程序：这部分受益于之前的重构：直接在 motor_protocol.c 中添加对应的 parse_motor_speed 解析函数，查找手册，实现对应将 0x35, 0x01, 0x01, 0x23, 0x6B -> -29.1 rpm 的程序处理，同时注意 range: 0x0000～0x1388，所以要在代码里限定一下，做完这些工作就完成一大半了。剩下的是：motor_protocol.h 增加声明；修改 CMakelists 和 Makefile（前者我修改的，后者交给 ai ，因为后者基本是半弃用了）；修改离线测试脚本 check_queries.py 和  query_fixture.c （这部分 ai 实现）增加对 0x35 这种命令码情况的处理；修改 arm_artifacts.sh、build.sh 脚本把 test_motor_speed 增加进去使得可以自动编译、adb 推到板子；之后再注意一些细节问题即可，例如 uint32_t 改成 uint16_t 更合适、打印信息单位改成 rpm 等，编译上板，实验现象符合预期，打印出 0 rpm, ret = 0 ,echo $? 为 0；
+- 接下来进入 0x35 0x6B 转速查询，首先先用 test_can_send，recv 函数简单测一下，发送 35 6B 收到 35 00 00 00 6b，接下来编写程序：这部分受益于之前的重构：直接在 motor_protocol.c 中添加对应的 parse_motor_speed 解析函数，查找手册，实现对应将 0x35, 0x01, 0x01, 0x23, 0x6B -> -29.1 rpm 的程序处理，同时注意 range: 0x0000～0x1388，所以要在代码里限定一下，做完这些工作就完成一大半了。剩下的是：motor_protocol.h 增加声明；修改 CMakelists 和 Makefile（前者我修改的，后者交给 ai ，因为后者基本是半弃用了）；修改离线测试脚本 check_queries.py 和  query_fixture.c （这部分 ai 实现）增加对 0x35 这种命令码情况的处理；修改 arm_artifacts.sh、build.sh 脚本把 test_motor_speed 增加进去使得可以自动编译、adb 推到板子；之后再注意一些细节问题即可，例如 uint32_t 改成 uint16_t 更合适、打印信息单位改成 rpm 等，编译上板，实验现象符合预期，打印出 0 rpm, ret = 0 ,echo $? 为 0，另外像之前一样再在板端做发送查询非电机地址响应超时、持续无关帧干扰（查询非电机地址、功能码错误）先打印错误，后超时、错误帧后接收正确帧（后台模拟从非电机地址分别发送越界数据帧、正确帧，与此同时运行 test_motor_speed 接收解析这个非电机地址发来的数据）先错误后成功解析几组板端回归实验，均通过；
 
 - 接下来 ai 又给我添加了一个协议解析验证的程序 test_motor_speed_parse.c ，分别针对 0x0000~0x1388 全部 5000 种情况（实际正负号的情况都考虑到，一共是 10000 种情况）的解析验证、特意构造的几组错误数据的解析、解析失败后的处理、传的各个参数错误等多种情况进行验证，验证我们的程序是否能针对这些情况都作出正确的处理判断；之后将这个测试程序像之前的 test_motor_position_parse.c 程序一样写进 CMakelists 中，add_executable() 后再写进 add_test() 中，之后在 Vm 上执行 make host，调用到 ctest 命令验证这两个程序的功能，如果最后成功 return 0，则两项均显示 passed；
 
@@ -334,4 +334,82 @@
 
   
 
-​	
+	#  [ Add sequential motor feedback acquisition with offline regression tests passed ]——26_12_27
+
+- 以上做的都是单次查询，接下来要实现**设备生命周期与单次查询生命周期分离**，即从：
+  ```
+  打开 CAN → 发送请求 → 等待回复 → 解析 → 关闭 CAN
+  ```
+
+  转变为：
+  ```
+  打开 CAN
+      │
+      ├── 第 1 轮：状态 → 位置 → 转速
+      │
+      ├── 第 2 轮：状态 → 位置 → 转速
+      │
+      ├── ...
+      │
+      └── 第 10 轮：状态 → 位置 → 转速
+      │
+  关闭 CAN
+  ```
+
+  思想：
+
+  ```
+  test_motor_feedback
+      │
+      ├── can_open()
+      │
+      ├── 采集循环
+      │     ├── motor_query(MOTOR_STATUS)
+      │     ├── motor_query(MOTOR_POSITION)
+      │     ├── motor_query(MOTOR_SPEED)
+      │     ├── 输出本轮结果
+      │     └── 等待下一周期
+      │
+      └── can_close()
+  ```
+
+  于是动手去写，有几个问题：
+
+  一是`motor_query(&can, id, MOTOR_STATUS, parse_motor_status, &status)`，`motor_status_t status;`其中的第三个参数定义：
+
+  ```c
+  typedef int (*motor_reply_fn)(
+      const uint8_t *data,
+      size_t len,
+      void *result
+  );
+  ```
+
+  要求的结果参数是 `void*`，而我们提供的：`int parse_motor_status(const uint8_t *data, size_t len, motor_status_t *motor);`我们用来承载结果的参数是 `motor_status_t*`类型，`void*`和`motor_status_t*;`在普通情况下（对象指针之间的转换）确实可以兼容，但这里不是普通情况（函数指针类型之间的兼容性），因此这样写会报错，这说明了之前多包装一层的原因：
+  ```c
+  static int status_reply(const uint8_t *data, size_t len, void *result)
+  {
+      return parse_motor_status(data, len, result);
+  }
+  ```
+
+  之后把 `status_reply` 传给 `run_motor_query(...)`再进一步传给 `motor_query(...)`作为参数，目的就是为了实现函数指针类型之间的兼容。于是这里我们先把`motor_query(&can, id, MOTOR_STATUS, parse_motor_status, &status)`改为`motor_query(&can, id, MOTOR_STATUS, status_reply, &status)`：但是还不行，一是这个`status_reply`是`test_motor_status.c`下的 static 函数我们的 `test_motor_feedback.c `访问不到，二是就算把 static 去掉了 `test_motor_feedback.c`要想使用这个 `status_reply`函数也得先包含到这个`test_motor_status.c`文件才行，这太麻烦了，于是把他抽出来，抽到 `motor_query.c`函数里再在`motor_query.h`函数里声明，这样`test_motor_feedback.c `本来就要包含`motor_query.h `，之后就可以直接替换使用这个`status_reply`以消掉兼容性报错了；
+
+  二是我们的 `test_motor_feedback.c`函数又重复实现了 can 初始化、id 解析那一堆逻辑，原因在于直接拿 `run_motor_query(...)`函数不行，因为`int run_motor_query(int argc, char **argv, uint8_t command,motor_reply_fn parse_reply, void *result)`，在can 初始化、id 解析之后就会调用到 `motor_query(...)`函数，而我们在 `test_motor_feedback.c`中只需要can 初始化、id 解析的部分，因此只能先单独实现，这样还需要把`parse_ul`函数一并引过来，非常累赘，于是把他也抽出来：单独把`run_motor_query(...)`中can 初始化、id 解析的部分抽成 `int parse_motor_query_args(int argc, char **argv, canid_t *id)` 函数抽到 `motor_query_cli.c`同文件下，这样不仅下面的 `run_motor_query(...)`能够直接使用也能给外部 tests 目录下包含 `motor_query_cli.h` 的文件使用，这样我们重复实现的问题就解决了；
+
+  三是每轮打印信息太多、打印轮次不直观，简化为一轮打印一行汇总后的数据、打印轮次 i + 1，当然这是细节/交互问题了；
+
+  以上抽离的部分都由 ai 实现；
+
+- 另外又新增了 `check_feedback.py`自动化检测脚本文件和修改了`query_fixture.c`环境模拟文件，用来在 Vm 上离线测试程序对各种普遍或特殊情况的处理是否正确以确保程序的健壮和安全，也同时防止直接部署到电机上运行可能会由于程序考虑边界情况的欠缺带来机子运转的异常甚至损坏。这一部分倒逼着我去学习了一下 python 的知识，现在能看懂这两个 python 脚本的逻辑以及 `query_fixture.c`的实现，但老实说离能做到以后根据新的测试要求或新的测试环境对应修改脚本文件或环境模拟文件还有一段距离；——这一部分脚本文件、环境文件的解释以及涉及到的 python 用法见 obsidian；——python 对于嵌入式学习、以后的项目功能的丰富与运维是非常重要的，和 shell、Makefile、 c++ 等一样都是非常值得学习掌握的语言——一个重要的感悟是要用好 python 这种解释器的特性，这种特性能实现“所见即所得”：也就是说输入一段命令敲到 python 里按两下回车能立马得到运行结果，这样就能制定出去针对性地根据项目程序学习对应 python 语法、之后再在终端上举一反三对应实现的学习路径，这样的路径在我看来是非常有正反馈、记忆得能较为深刻、（最关键的是）路径最短，效率最高的（至少比去看完一整个系列视频再动手的效率高不少）；
+
+- 新增和修改好离线测试脚本、环境模拟文件后修改 Makefile、CMakelists，CMakelists 中 add_executable() 增加 test_motor_feedback，add_test() 增加 feedback_regression ( /tests/check_feedback.py  $<TARGET_FILE:test_motor_feedback>))，之后再修改 arm_artifacts.sh 、build.sh 部署脚本文件即可，上 Vm 实验（./build.sh host）：显示 ctest 四组实验全部通过（第一次由于 `check_feedback.py`第 31 行也即 expected_row（...）函数格式中缺一个“；”号导致构造预期输出与程序实际输出不匹配并未通过，之后修改过来即可）；
+
+  code -> git:
+
+  ```
+  Add sequential motor feedback acquisition with offline regression tests passed
+  ```
+
+  
+

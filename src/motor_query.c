@@ -11,6 +11,21 @@
 #define QUERY_TIMEOUT_MS 500
 #define NS_PER_MS 1000000LL
 
+int status_reply(const uint8_t *data, size_t len, void *result)
+{
+    return parse_motor_status(data, len, result);
+}
+
+int position_reply(const uint8_t *data, size_t len, void *result)
+{
+    return parse_motor_position(data, len, result);
+}
+
+int speed_reply(const uint8_t *data, size_t len, void *result)
+{
+    return parse_motor_speed(data, len, result);
+}
+
 static int64_t monotonic_ns(void)
 {
     struct timespec ts;

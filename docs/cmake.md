@@ -5,9 +5,13 @@
 | 目录 | 编译环境 | CAN 实现 | 用途 |
 | --- | --- | --- | --- |
 | `build-host/` | Ubuntu 本机 C 编译器 | `tests/query_fixture.c` | 模拟收发和时钟，仅运行离线测试 |
-| `build-arm/` | RK3588 AArch64 工具链 | `src/can.c` | 五个可部署的 SocketCAN 程序 |
+| `build-arm/` | RK3588 AArch64 工具链 | `src/can.c` | 六个可部署的 SocketCAN 程序 |
 
 两个目录的查询程序同名。部署时只从 `build-arm/` 取 CMake 产物。不要在同一构建目录切换编译器，CMake 会缓存工具链和依赖路径。
+
+## 加入连续采集后的验收结果
+
+Ubuntu 本机 CTest **4/4 通过**。`position_parse`、`speed_parse`、`query_regression` 保持通过，新增 [`feedback_regression`](m2_motor_query.md#连续反馈采集) 验证 10 轮单句柄顺序查询。六程序的交叉构建和板端验证待完成。
 
 ## 加入转速查询后的验收结果
 
@@ -41,13 +45,14 @@ cmake --build build-host --parallel
 echo $?
 ```
 
-应看到三项测试通过，最后的退出码为 `0`。
+应看到四项测试通过，最后的退出码为 `0`。
 
 | 测试 | 检查内容 |
 | --- | --- |
 | `position_parse` | [离线样例](../tests/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
 | `speed_parse` | [转速解析测试](../tests/test_motor_speed_parse.c) 遍历两种符号和 0～5000 的全部幅值，检查 8 组非法输入及失败时的输出保护 |
 | `query_regression` | [自动化脚本](../tests/check_queries.py) 逐一执行状态、位置和转速程序，覆盖错误帧恢复、超时和异常退出 |
+| `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对 10 轮请求顺序、逐轮结果、异常恢复和中途失败退出 |
 
 在 `build-host/` 运行 `ctest -V -R query_regression` 可查看三个程序各自的 `OK`。转速测试包含 ±29.1 rpm、零速、±500.0 rpm，以及先收到 `0x1389` 越界幅值再收到有效回复的场景。
 
@@ -63,12 +68,13 @@ cmake -S . -B build-arm \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build-arm --parallel
 file build-arm/test_can_send build-arm/test_can_recv \
-     build-arm/test_motor_status build-arm/test_motor_position build-arm/test_motor_speed
+     build-arm/test_motor_status build-arm/test_motor_position build-arm/test_motor_speed \
+     build-arm/test_motor_feedback
 ```
 
 工具链默认目录为 `/home/alientek/rk3588/toolchain-6.12`。如安装在其他位置，在配置命令中加上 `-DTOOLCHAIN_DIR=/实际安装路径`。工具链目录下需有 `bin/aarch64-buildroot-linux-gnu-gcc` 和 `aarch64-buildroot-linux-gnu/sysroot`。
 
-五个程序均应为 AArch64 的 64 位 ELF。交叉构建不需要 Python。可用下面的命令核对收发模块，输出应包含 `src/can.c`，不应包含 `tests/query_fixture.c`。
+六个程序均应为 AArch64 的 64 位 ELF。交叉构建不需要 Python。可用下面的命令核对收发模块，输出应包含 `src/can.c`，不应包含 `tests/query_fixture.c`。
 
 ```sh
 grep -E 'src/can\.c|tests/query_fixture\.c' build-arm/compile_commands.json
@@ -80,16 +86,16 @@ grep -E 'src/can\.c|tests/query_fixture\.c' build-arm/compile_commands.json
 
 ```sh
 adb shell mkdir -p /robot_platform/cmake
-for bin in test_can_send test_can_recv test_motor_status test_motor_position test_motor_speed; do
+for bin in test_can_send test_can_recv test_motor_status test_motor_position test_motor_speed test_motor_feedback; do
     adb push "build-arm/$bin" /robot_platform/cmake/ || break
 done
 ```
 
-确认五次传输都成功后，用 `adb shell` 进入板端。沿用地址 1 的 Y57 驱动器和 500 kbit/s 的 `can0`，检查接口已启动，再执行三次查询。
+确认六次传输都成功后，用 `adb shell` 进入板端。沿用地址 1 的 Y57 驱动器和 500 kbit/s 的 `can0`，检查接口已启动，再执行三次查询。
 
 ```sh
 cd /robot_platform/cmake
-chmod +x test_can_send test_can_recv test_motor_status test_motor_position test_motor_speed
+chmod +x test_can_send test_can_recv test_motor_status test_motor_position test_motor_speed test_motor_feedback
 ip -details link show can0
 ./test_motor_status 100 1
 echo $?
