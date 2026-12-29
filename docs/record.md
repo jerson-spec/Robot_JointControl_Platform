@@ -476,4 +476,39 @@
   feat(feedback): schedule motor queries at 1 Hz using absolute deadlines
   ```
 
+
+
+#  [ feat(feedback): add per-query completion timestamps to motor feedback ]——26_12_29
+
+- 以上代码三项查询 motor_query(...) 我们用 "|" 做的一次性是否成功的判断，接下来我们要实现把每一轮每一项查询的耗时都单独统计打印出来的目的就必须作拆分，之后对每一项作成功性判断并 clock_gettime(...) 取得时间，之后几段时间相减便是各段耗时，结构如下：
+
+  ```
+  状态查询
+      ├── 失败 → 报告错误并退出
+      └── 成功 → 记录 t_status
+  
+  位置查询
+      ├── 失败 → 报告错误并退出
+      └── 成功 → 记录 t_position
+  
+  转速查询
+      ├── 失败 → 报告错误并退出
+      └── 成功 → 记录 t_speed
+  
+  计算三个相对时间
+  输出本轮完整结果
+  ```
+
+- 一开始直接以这样的结构写出来像写日记一样一行行写下来，但发现太长了，并且重复性也很高，对于这种情况不把他封装成一个函数调用说不过去：抽出一个 motor_query_timed 函数里面封装 motor_query(...)、clock_gettime(...)、elapsed_ms(...)（这个也是手工实现的函数，`elapsed_ms(struct timespec start, struct timespec end) `，旨在把 clock_gettime(...) 获得的时间结构体先统一转成 ns 形式，之后对两个传入的参数作相减，再化成 ms 形式返回）的实现，这样之后三个查询只需要调用这个函数并传入相应参数即可，大大简化代码量，唯一有点诟病的是 motor_query_timed 这个封装函数设计的形参个数太多了，八个（can 结构体、id、对应控制命令、对应解析函数指针、承载程序运行结果的 void*、程序开始运行时间结构体 const struct timespec t0、经elapsed_ms(...) 计算后的时间戳信息 double *（传回给调用方）、当前运行轮次 i），不过这也是没有办法的办法，想简化的话还得弄个结构体或者说想其他办法，暂时没必要；
+
+- 之后由 ai 对应修改 query_fixture.c 、check_feedback.py ，增加了 "timestamp_error" 和 "fractional" 两种情况并对其他情况的 check 参数作了相应的修改；——这里注意理解 query_fixture.c 里新引入的 clocks_after_rx 参数，具体见 obsidian；
+
+- 之后 ./build.sh host ,4 项都通过，再 cd ../build_host , ctest -V，22 种情况全部 OK；之后 ./build.sh arm，编译成功，./deploy.sh --dry-run 和 ./deploy.sh 文件校验成功、部署成功，板子上执行 ./test_motor_feedback 100 1 [--debug]，现象符合预期，一轮耗时一秒左右，具体结果见  [m2_motor_query.md](./m2_motor_query.md)；
+
+  code -> git:
+
+  ```
+  feat(feedback): add per-query completion timestamps to motor feedback
+  ```
+
   

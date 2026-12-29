@@ -11,7 +11,9 @@
 
 ## 1 Hz 周期采集验收结果
 
-Ubuntu 本机 CTest **4/4 通过**。`position_parse`、`speed_parse`、`query_regression` 保持通过。[`feedback_regression`](m2_motor_query.md#1-hz-模拟时钟验收) 的 18 个场景全部通过，正常、跳过一个及跳过两个计划时刻的模拟总时间分别为 9300、10300、11300 ms。六程序的交叉构建和板端验证待完成。
+时间戳版已通过 Ubuntu 本机 CTest **4/4**。`position_parse`、`speed_parse`、`query_regression` 保持通过。[`feedback_regression`](m2_motor_query.md#连续反馈采集) 的 22 个场景全部通过，正常、跳过一个及跳过两个计划时刻的模拟总时间分别为 9300、10300、11300 ms。
+
+六个 AArch64 程序交叉编译和部署预检通过，退出码为 0。[正式部署](automation.md#连续反馈采集的验收进度)完成，板端 SHA-256 校验 6/6 通过。部署目录中的 `test_motor_feedback` 完成 [10 轮板端静止采集](m2_motor_query.md#rk3588-静止连续采集实测)，读数与驱动器显示一致，退出码为 0。
 
 ## 加入转速查询后的验收结果
 
@@ -52,7 +54,7 @@ echo $?
 | `position_parse` | [离线样例](../tests/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
 | `speed_parse` | [转速解析测试](../tests/test_motor_speed_parse.c) 遍历两种符号和 0～5000 的全部幅值，检查 8 组非法输入及失败时的输出保护 |
 | `query_regression` | [自动化脚本](../tests/check_queries.py) 逐一执行状态、位置和转速程序，覆盖错误帧恢复、超时和异常退出 |
-| `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对 10 轮请求顺序、等待目标和实际模拟开始时刻，覆盖中断、错过周期、异常恢复和失败退出 |
+| `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对 10 轮请求顺序、等待目标、模拟开始时刻和三项完成时间戳，覆盖中断、错过周期、异常恢复和取时失败退出 |
 
 在 `build-host/` 运行 `ctest -V -R query_regression` 可查看三个程序各自的 `OK`。转速测试包含 ±29.1 rpm、零速、±500.0 rpm，以及先收到 `0x1389` 越界幅值再收到有效回复的场景。
 

@@ -9,11 +9,11 @@
 
 #include "can.h"
 
-/* 非整秒起点，避免错误地把绝对时刻当成相对时长。 */
-#define CLOCK_ORIGIN_MS 12345
+/* 首条回复跨过整秒，计算时间差时纳秒分量为负。 */
+#define CLOCK_ORIGIN_MS 12950
 
 static int elapsed_ms, sends, reads;
-static int polls, request_reads;
+static int polls, request_reads, clocks_after_rx;
 static struct can_frame request;
 static const char *current;
 static int feedback;
@@ -53,7 +53,7 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
     request = *frame;
     ++sends;
     /* 等待上限和首帧故障按请求计算，收发次数与模拟时间按进程累计。 */
-    polls = request_reads = 0;
+    polls = request_reads = clocks_after_rx = 0;
     if (feedback) {
         if (frame->data[0] == 0x3a)
             fprintf(stderr, "timer: start=%d\n", elapsed_ms);
@@ -77,8 +77,15 @@ int clock_gettime(int clock_id, struct timespec *ts)
         errno = EIO;
         return -1;
     }
-    /* 首轮转速已读到，模拟进入下一轮前的调度延迟或取时失败。 */
-    if (sends == 3 && request_reads == 1 && elapsed_ms == 300) {
+    /* 取时故障只注入正常回复之后，避开查询内部的超时计时。 */
+    if (feedback && request_reads > 0)
+        ++clocks_after_rx;
+    if (clocks_after_rx == 1 && scenario("timestamp_error")) {
+        errno = EIO;
+        return -1;
+    }
+    /* 首轮转速回复后的第一次取时记录完成时刻，第二次才进入调度。 */
+    if (feedback && sends == 3 && request_reads == 1 && clocks_after_rx == 2) {
         if (timing("round_error")) {
             errno = EIO;
             return -1;
@@ -93,6 +100,9 @@ int clock_gettime(int clock_id, struct timespec *ts)
     int now = CLOCK_ORIGIN_MS + elapsed_ms;
     ts->tv_sec = now / 1000;
     ts->tv_nsec = (now % 1000) * 1000000L;
+    /* 首轮每次等待多耗时 125 微秒。下一轮仍按整秒目标唤醒。 */
+    if (timing("fractional") && elapsed_ms <= 300)
+        ts->tv_nsec += (elapsed_ms / 100) * 125000L;
     if (sends == 0 && timing("startup_gap"))
         elapsed_ms = 1;
     return 0;
@@ -148,6 +158,7 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
     (void)can;
     ++reads;
     ++request_reads;
+    clocks_after_rx = 0;
     if (scenario("read_error")) {
         fprintf(stderr, "can read error\n");
         return -1;
