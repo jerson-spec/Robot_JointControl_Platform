@@ -9,9 +9,9 @@
 
 两个目录的查询程序同名。部署时只从 `build-arm/` 取 CMake 产物。不要在同一构建目录切换编译器，CMake 会缓存工具链和依赖路径。
 
-## 加入连续采集后的验收结果
+## 1 Hz 周期采集验收结果
 
-Ubuntu 本机 CTest **4/4 通过**。`position_parse`、`speed_parse`、`query_regression` 保持通过，新增 [`feedback_regression`](m2_motor_query.md#连续反馈采集) 验证 10 轮单句柄顺序查询。六程序的交叉构建和板端验证待完成。
+Ubuntu 本机 CTest **4/4 通过**。`position_parse`、`speed_parse`、`query_regression` 保持通过。[`feedback_regression`](m2_motor_query.md#1-hz-模拟时钟验收) 的 18 个场景全部通过，正常、跳过一个及跳过两个计划时刻的模拟总时间分别为 9300、10300、11300 ms。六程序的交叉构建和板端验证待完成。
 
 ## 加入转速查询后的验收结果
 
@@ -52,7 +52,7 @@ echo $?
 | `position_parse` | [离线样例](../tests/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
 | `speed_parse` | [转速解析测试](../tests/test_motor_speed_parse.c) 遍历两种符号和 0～5000 的全部幅值，检查 8 组非法输入及失败时的输出保护 |
 | `query_regression` | [自动化脚本](../tests/check_queries.py) 逐一执行状态、位置和转速程序，覆盖错误帧恢复、超时和异常退出 |
-| `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对 10 轮请求顺序、逐轮结果、异常恢复和中途失败退出 |
+| `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对 10 轮请求顺序、等待目标和实际模拟开始时刻，覆盖中断、错过周期、异常恢复和失败退出 |
 
 在 `build-host/` 运行 `ctest -V -R query_regression` 可查看三个程序各自的 `OK`。转速测试包含 ±29.1 rpm、零速、±500.0 rpm，以及先收到 `0x1389` 越界幅值再收到有效回复的场景。
 

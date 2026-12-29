@@ -9,15 +9,24 @@
 
 #include "can.h"
 
+/* 非整秒起点，避免错误地把绝对时刻当成相对时长。 */
+#define CLOCK_ORIGIN_MS 12345
+
 static int elapsed_ms, sends, reads;
 static int polls, request_reads;
 static struct can_frame request;
 static const char *current;
 static int feedback;
+static const char *timer_case;
 
 static int scenario(const char *name)
 {
     return current && strcmp(current, name) == 0;
+}
+
+static int timing(const char *name)
+{
+    return timer_case && strcmp(timer_case, name) == 0;
 }
 
 void can_init(can_t *can) { can->fd = -1; }
@@ -25,6 +34,9 @@ void can_init(can_t *can) { can->fd = -1; }
 int can_open(can_t *can)
 {
     can->fd = 42;
+    current = getenv("QUERY_CASE");
+    feedback = scenario("feedback");
+    timer_case = feedback ? getenv("QUERY_TIMER") : NULL;
     fprintf(stderr, "fixture: open\n");
     return 0;
 }
@@ -42,9 +54,9 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
     ++sends;
     /* 等待上限和首帧故障按请求计算，收发次数与模拟时间按进程累计。 */
     polls = request_reads = 0;
-    current = getenv("QUERY_CASE");
-    feedback = scenario("feedback");
     if (feedback) {
+        if (frame->data[0] == 0x3a)
+            fprintf(stderr, "timer: start=%d\n", elapsed_ms);
         const char *at = getenv("QUERY_AT");
         current = at && atoi(at) == sends ? getenv("QUERY_FAULT") : NULL;
     }
@@ -59,9 +71,57 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
 
 int clock_gettime(int clock_id, struct timespec *ts)
 {
-    (void)clock_id;
-    ts->tv_sec = elapsed_ms / 1000;
-    ts->tv_nsec = (elapsed_ms % 1000) * 1000000L;
+    if (clock_id != CLOCK_MONOTONIC)
+        abort();
+    if (sends == 0 && timing("init_error")) {
+        errno = EIO;
+        return -1;
+    }
+    /* 首轮转速已读到，模拟进入下一轮前的调度延迟或取时失败。 */
+    if (sends == 3 && request_reads == 1 && elapsed_ms == 300) {
+        if (timing("round_error")) {
+            errno = EIO;
+            return -1;
+        }
+        if (timing("exact"))
+            elapsed_ms = 1000;
+        else if (timing("overrun"))
+            elapsed_ms = 1200;
+        else if (timing("multi_overrun"))
+            elapsed_ms = 2400;
+    }
+    int now = CLOCK_ORIGIN_MS + elapsed_ms;
+    ts->tv_sec = now / 1000;
+    ts->tv_nsec = (now % 1000) * 1000000L;
+    if (sends == 0 && timing("startup_gap"))
+        elapsed_ms = 1;
+    return 0;
+}
+
+int clock_nanosleep(int clock_id, int flags, const struct timespec *target,
+                    struct timespec *remaining)
+{
+    static int interrupts;
+    (void)remaining;
+    if (clock_id != CLOCK_MONOTONIC || flags != TIMER_ABSTIME ||
+        target->tv_nsec < 0 || target->tv_nsec >= 1000000000L ||
+        target->tv_nsec % 1000000L != 0)
+        return EINVAL;
+
+    int goal = (int)target->tv_sec * 1000 + target->tv_nsec / 1000000L - CLOCK_ORIGIN_MS;
+    fprintf(stderr, "timer: wait=%d\n", goal);
+    /* 与 poll 不同，clock_nanosleep 直接返回错误码。 */
+    if (timing("sleep_error"))
+        return EINVAL;
+    if (timing("interrupt") && interrupts < 2) {
+        ++interrupts;
+        elapsed_ms += 100;
+        return EINTR;
+    }
+    if (goal > elapsed_ms)
+        elapsed_ms = goal;
+    if (timing("late_wakeup") && goal == 1000)
+        elapsed_ms += 17;
     return 0;
 }
 

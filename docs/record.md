@@ -413,3 +413,67 @@
 
   
 
+#  [ feat(feedback): schedule motor queries at 1 Hz using absolute deadlines ]——26_12_28
+
+- 成功实现十轮连续采集后接下来设置每轮绝对采集时间为 1s：
+
+  ```
+  时间    0ms          1000ms       2000ms       3000ms
+          │              │            │            │
+          ├──采集──等待───┤            │            │
+                         ├─采集─等待───┤            │
+                                      ├──采集─等待──┤
+  ```
+
+  如果第一轮采集耗时 300 ms，就等待剩余的 700 ms；如果第二轮采集耗时 400 ms，就等待剩余的 600 ms，计划开始时间始终保持固定。
+
+  要想实现这点关键在于引入两个函数：一是 `clock_gettime`获得系统当前时间，一是 `clock_nanosleep`指定休眠，前者已经用过，后者用 man 手册查看使用，之后正确处理代码逻辑便可实现每轮绝对采集时间 1s；
+
+- 有几个需要注意的点，一是 clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL）可能被外部中断打断，对于这种情况简单地用 continue 退出会影响当前及以后的采集轮次而不是“仅退出、重试本轮次”的效果，正确的做法是用 do while：
+
+  ```c
+  do {
+      err = clock_nanosleep(
+          CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL
+      );
+  } while (err == EINTR);
+  ```
+
+  二是某轮实际的采集时间可能超过 1s，对于这种实际时间已经超过设置等待时间的情况，会直接不等待进行下面的数据处理，这样新的轮次就没有等待，与我们“每轮绝对采集时间 1s”的目标不符，于是进行一个判断和处理：若某轮实际时间已经超过设置等待时间，则  while (time_after(cur, next)) next.tv_sec += 1; 重新设置预期等待时间直到其大于当前时间，注意这里用 while 不用 if，因为当前时间超出预期时间可能不止一秒；
+
+  三是首轮的处理，首轮就不设置休眠直接进行数据处理和打印了：这里的实现很简单，if（i > 0）才执行下面休眠部分的代码，即可；
+
+  四是结构的优化，之前我设计的结构是：检查是否过期 -> 等待 -> 推进下一周期时间 -> 执行查询，结构不够清晰；优化后的结构是：
+
+  ```
+  初始化时间基准
+  
+  进入循环
+      │
+      ├── 第一轮直接采集
+      │
+      ├── 后续轮次
+      │     ├── 推进计划时间
+      │     ├── 获取当前时间
+      │     ├── 循环跳过过期时刻
+      │     └── 绝对等待及 EINTR 重试
+      │
+      ├── 执行三项查询
+      └── 打印结果
+  ```
+
+  <img src="pic/1Hz 周期调度程序设计示意.png" alt="1Hz 周期调度程序设计示意" style="zoom:80%;" />
+
+  五是错误的处理，某一处错误可能遗漏没处理到 ret = -1 ，改为先统一设置 ret = -1，正常路径退出时再设置他为 0 ，错误路径下直接 goto 退出，最终主程序 return ret；
+
+- 之后修改 CMakelists、Makefile，新增新的宏定义替换替换掉 clock_nanosleep；修改 query_fixture.c 增加九组新的情况的处理判断、以及对应修改 check_feedback.py 新增检查这九组新的情况的处理判断，这一部分由 ai 实现；
+
+- 最后 Vm 上 ./build host，编译四组全通过；之后进入 build_host 目录，执行 ctest -V -R feedback_regression，结果：18 个场景均显示 `OK`；实验通过；
+
+  code -> git:
+
+  ```
+  feat(feedback): schedule motor queries at 1 Hz using absolute deadlines
+  ```
+
+  

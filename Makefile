@@ -52,7 +52,8 @@ $(HOST_PARSERS): $(HOST_DIR)/%: tests/%.c src/motor_protocol.c include/motor_pro
 
 $(HOST_QUERIES): $(HOST_DIR)/%: tests/%.c tests/query_fixture.c $(CAN_HDR) $(QUERY_SRC) $(QUERY_HDR) | $(HOST_DIR)
 	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g \
-	    -Dpoll=query_test_poll -Dclock_gettime=query_test_clock -o $@ $(filter %.c,$^)
+	    -Dpoll=query_test_poll -Dclock_gettime=query_test_clock \
+	    -Dclock_nanosleep=query_test_sleep -o $@ $(filter %.c,$^)
 
 $(HOST_DIR):
 	mkdir -p $@

@@ -25,7 +25,7 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态、实时位置和转速。
 | [tests/test_motor_status.c](tests/test_motor_status.c) | 发送一次状态查询，匹配回复并解析状态，等待预算为 500 ms |
 | [tests/test_motor_position.c](tests/test_motor_position.c) | 单进程发送 `36 6B`，按实际帧长解析位置，等待预算为 500 ms |
 | [tests/test_motor_speed.c](tests/test_motor_speed.c) | 单进程发送 `35 6B`，从五字节回复中解析带符号的转速，单位为 rpm |
-| [tests/test_motor_feedback.c](tests/test_motor_feedback.c) | 复用一个 CAN 句柄，按状态、位置、转速的顺序连续查询 10 轮，详见 [顺序采集回归](docs/m2_motor_query.md#连续反馈采集) |
+| [tests/test_motor_feedback.c](tests/test_motor_feedback.c) | 复用一个 CAN 句柄，按 1 Hz 计划执行 10 轮状态、位置和转速查询，详见 [周期采集回归](docs/m2_motor_query.md#连续反馈采集) |
 | [tests/motor_query_cli.c](tests/motor_query_cli.c) | 共用 ID、帧类型和日志参数解析，管理单次查询的设备开关 |
 | [include/motor_query.h](include/motor_query.h)、[src/motor_query.c](src/motor_query.c) | 发送一次请求，按固定截止时间等待，匹配完整 ID，将有效数据长度传给对应的解析回调 |
 | [include/motor_protocol.h](include/motor_protocol.h)、[src/motor_protocol.c](src/motor_protocol.c) | 校验回复，解析四个状态标志、X 固件的实时角度和转速 |
@@ -34,7 +34,7 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态、实时位置和转速。
 
 ## 选择构建方式
 
-推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。加入连续采集后，Ubuntu CTest **4/4 通过**，包括[单句柄连续查询 10 轮](docs/m2_motor_query.md#连续反馈采集)。当前按顺序立即查询，尚未加入 1 Hz 调度。六程序的交叉编译、部署和板端采集仍待验证。
+推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。**1 Hz 周期采集已通过 Ubuntu 离线回归，CTest 4/4，18 个反馈场景全部通过。** [模拟时钟验收](docs/m2_motor_query.md#1-hz-模拟时钟验收) 覆盖正常节拍、等待中断、错过周期和通信故障。六程序的交叉编译、部署和板端采集仍待验证。
 
 ```sh
 bash scripts/build.sh all && bash scripts/deploy.sh --dry-run

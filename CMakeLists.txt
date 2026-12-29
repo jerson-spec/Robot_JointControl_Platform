@@ -48,7 +48,8 @@ else()
     add_library(can_transport STATIC tests/query_fixture.c src/can_print.c)
     target_include_directories(can_transport PUBLIC include)
     target_compile_definitions(can_transport PUBLIC
-        poll=query_test_poll clock_gettime=query_test_clock)
+        poll=query_test_poll clock_gettime=query_test_clock
+        clock_nanosleep=query_test_sleep)
 endif()
 
 # 本机和板端编译同一套查询逻辑，收发实现由上面的构建分支决定。
