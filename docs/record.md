@@ -501,6 +501,10 @@
 
 - 一开始直接以这样的结构写出来像写日记一样一行行写下来，但发现太长了，并且重复性也很高，对于这种情况不把他封装成一个函数调用说不过去：抽出一个 motor_query_timed 函数里面封装 motor_query(...)、clock_gettime(...)、elapsed_ms(...)（这个也是手工实现的函数，`elapsed_ms(struct timespec start, struct timespec end) `，旨在把 clock_gettime(...) 获得的时间结构体先统一转成 ns 形式，之后对两个传入的参数作相减，再化成 ms 形式返回）的实现，这样之后三个查询只需要调用这个函数并传入相应参数即可，大大简化代码量，唯一有点诟病的是 motor_query_timed 这个封装函数设计的形参个数太多了，八个（can 结构体、id、对应控制命令、对应解析函数指针、承载程序运行结果的 void*、程序开始运行时间结构体 const struct timespec t0、经elapsed_ms(...) 计算后的时间戳信息 double *（传回给调用方）、当前运行轮次 i），不过这也是没有办法的办法，想简化的话还得弄个结构体或者说想其他办法，暂时没必要；
 
+- 实现的时间戳结构示意图如下：
+
+  <img src="./pic/timestamp_design_map.png" alt="timestamp_design_map.png" style="zoom:80%;" />
+
 - 之后由 ai 对应修改 query_fixture.c 、check_feedback.py ，增加了 "timestamp_error" 和 "fractional" 两种情况并对其他情况的 check 参数作了相应的修改；——这里注意理解 query_fixture.c 里新引入的 clocks_after_rx 参数，具体见 obsidian；
 
 - 之后 ./build.sh host ,4 项都通过，再 cd ../build_host , ctest -V，22 种情况全部 OK；之后 ./build.sh arm，编译成功，./deploy.sh --dry-run 和 ./deploy.sh 文件校验成功、部署成功，板子上执行 ./test_motor_feedback 100 1 [--debug]，现象符合预期，一轮耗时一秒左右，具体结果见  [m2_motor_query.md](./m2_motor_query.md)；
@@ -512,3 +516,52 @@
   ```
 
   
+
+#  [ feat(feedback): measure per-query RTT for motor feedback acquisition ]——26_12_29
+
+- 上面实现的时间戳结构设计还存在缺陷，也就是：我们当前只是获得了一轮中每次查询结束后的时间戳信息，而无法确定每一次查询的具体耗时是多久：
+
+  ```
+  时间 ────────────────────────────────────►
+  
+  状态查询       位置查询          转速查询
+  ┌───────┐     ┌────────┐      ┌───────┐
+  │       │     │        │      │       │
+  └───────┘     └────────┘      └───────┘
+          ↑     ↑        ↑
+          A     B        C
+  
+  A  状态查询完成
+  B  位置查询开始
+  C  位置查询完成
+  ```
+
+  当前能够计算的是 `C - A`，接下来我们需要测量的是 **`C - B`**；
+
+- 先测量应用层单次查询耗时，也可以称为应用层 RTT（Round-Trip Time），实现起来很简单：
+
+  ```
+  记录开始时刻
+      ↓
+  motor_query()
+      ├── 发送 CAN 请求
+      ├── poll 等待
+      ├── 接收回复
+      ├── 过滤异常帧
+      └── 协议解析
+      ↓
+  记录结束时刻
+  ```
+
+  只需要在 motor_query_timed(...) 函数中调用 motor_query(...) 之前 clock_gettime(...) 获得起始时间并用一个新变量  struct timespec t_start;  存住，之后 	*t_rtt_ms = elapsed_ms(t_start, t_now); 即可得到耗时，给 motor_query_timed(...) 函数新增一个 double * 形参把这里我们计算出来的 t_rtt_ms 耗时结果返回给调用者，调用方这边再对应新增 double status_rtt_ms, position_rtt_ms, speed_rtt_ms; 变量接回处理后的数据，最后打印信息中添加打印，即可；
+
+- 如上，之后修改 query_fixture.c 、check_feedback.py ，./build.sh host、./build.sh arm、./deploy.sh、上板运行，实验结果符合预期，具体见  [m2_motor_query.md](./m2_motor_query.md)；
+
+  code -> git:
+
+  ```
+  feat(feedback): measure per-query RTT for motor feedback acquisition
+  ```
+
+  
+

@@ -18,6 +18,8 @@ static struct can_frame request;
 static const char *current;
 static int feedback;
 static const char *timer_case;
+static int fault_at, round_ready;
+static const char *fault;
 
 static int scenario(const char *name)
 {
@@ -37,6 +39,11 @@ int can_open(can_t *can)
     current = getenv("QUERY_CASE");
     feedback = scenario("feedback");
     timer_case = feedback ? getenv("QUERY_TIMER") : NULL;
+    if (feedback) {
+        const char *at = getenv("QUERY_AT");
+        fault_at = at ? atoi(at) : 0;
+        fault = getenv("QUERY_FAULT");
+    }
     fprintf(stderr, "fixture: open\n");
     return 0;
 }
@@ -57,8 +64,8 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
     if (feedback) {
         if (frame->data[0] == 0x3a)
             fprintf(stderr, "timer: start=%d\n", elapsed_ms);
-        const char *at = getenv("QUERY_AT");
-        current = at && atoi(at) == sends ? getenv("QUERY_FAULT") : NULL;
+        round_ready = 0;
+        current = fault_at == sends ? fault : NULL;
     }
     fprintf(stderr, "fixture: tx=%08x/%u/%02x%02x\n", frame->can_id,
             (unsigned)frame->can_dlc, frame->data[0], frame->data[1]);
@@ -66,6 +73,8 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
         fprintf(stderr, "can write error\n");
         return -1;
     }
+    if (scenario("send_delay"))
+        elapsed_ms += 5;
     return 0;
 }
 
@@ -73,13 +82,21 @@ int clock_gettime(int clock_id, struct timespec *ts)
 {
     if (clock_id != CLOCK_MONOTONIC)
         abort();
-    if (sends == 0 && timing("init_error")) {
+    const int init = feedback && sends == 0 && !round_ready;
+    if (init && timing("init_error")) {
         errno = EIO;
         return -1;
     }
     /* 取时故障只注入正常回复之后，避开查询内部的超时计时。 */
     if (feedback && request_reads > 0)
         ++clocks_after_rx;
+    /* 状态查询在初始化或唤醒后开始。位置和转速在上一条完成取时后开始。
+       此时尚未发送新请求，故障目标是 sends + 1。 */
+    if (feedback && fault_at == sends + 1 && fault && strcmp(fault, "start_error") == 0 &&
+        (round_ready || (request.data[0] != 0x35 && clocks_after_rx == 2))) {
+        errno = EIO;
+        return -1;
+    }
     if (clocks_after_rx == 1 && scenario("timestamp_error")) {
         errno = EIO;
         return -1;
@@ -98,13 +115,22 @@ int clock_gettime(int clock_id, struct timespec *ts)
             elapsed_ms = 2400;
     }
     int now = CLOCK_ORIGIN_MS + elapsed_ms;
+    /* 只篡改本次返回值，构造完成时间戳仍为正、RTT 为 -1 ms 的异常。 */
+    if (clocks_after_rx == 1 && scenario("negative_rtt"))
+        now -= 101;
     ts->tv_sec = now / 1000;
     ts->tv_nsec = (now % 1000) * 1000000L;
     /* 首轮每次等待多耗时 125 微秒。下一轮仍按整秒目标唤醒。 */
     if (timing("fractional") && elapsed_ms <= 300)
         ts->tv_nsec += (elapsed_ms / 100) * 125000L;
-    if (sends == 0 && timing("startup_gap"))
-        elapsed_ms = 1;
+    if (init) {
+        round_ready = 1;
+        if (timing("startup_gap"))
+            elapsed_ms = 1;
+    }
+    /* 状态完成时刻已经写入 ts，下一次位置查询尚未开始。 */
+    if (timing("query_gap") && sends == 1 && clocks_after_rx == 1)
+        elapsed_ms += 7;
     return 0;
 }
 
@@ -132,6 +158,7 @@ int clock_nanosleep(int clock_id, int flags, const struct timespec *target,
         elapsed_ms = goal;
     if (timing("late_wakeup") && goal == 1000)
         elapsed_ms += 17;
+    round_ready = 1;
     return 0;
 }
 

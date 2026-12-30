@@ -11,7 +11,7 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态、实时位置和转速。
 | RK3588 ↔ PC（ZDT_CANable 1.0） | 1 Mbit/s 下完成双向收发 |
 | PC ↔ Y57_V3.0 | 读取状态和版本，使用厂家 X 上位机完成 8° 相对运动，电机转动且屏幕角度相应变化 |
 | RK3588 ↔ Y57_V3.0 | 500 kbit/s 下查询状态收到 `3A 03 6B`，查询实时位置收到 `36 00 00 00 00 00 6B`，静止时查询转速收到 `35 00 00 00 6B` |
-| RK3588 静止连续采集 | [1 Hz 实测](docs/m2_motor_query.md#rk3588-静止连续采集实测) 连续输出 10 轮，位置 `-0.0°`、转速 `0.0 rpm`，相邻状态查询完成时刻平均相隔 1000.033 ms |
+| RK3588 静止连续采集 | [1 Hz 应用层 RTT 实测](docs/m2_motor_query.md#rk3588-单次查询耗时实测) 完成 10 轮，状态、位置、转速查询平均分别耗时 0.666、0.750、0.640 ms。位置 `-0.0°`、转速 `0.0 rpm` |
 | RK3588 板端双进程回环 | 状态查询在持续干扰下按时超时。位置查询跳过短帧。转速查询拒绝越界值 500.1 rpm 后接受下一帧，仅输出一次模拟转速 `-29.1 rpm` |
 
 本次使用 57-76 长款步进电机（2 N·m）。驱动器屏幕确认运行 X 固件，设备地址为 `1`，校验字节为 `0x6B`。下文的 Y57 示例均为只读查询。
@@ -26,7 +26,7 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态、实时位置和转速。
 | [tests/test_motor_status.c](tests/test_motor_status.c) | 发送一次状态查询，匹配回复并解析状态，等待预算为 500 ms |
 | [tests/test_motor_position.c](tests/test_motor_position.c) | 单进程发送 `36 6B`，按实际帧长解析位置，等待预算为 500 ms |
 | [tests/test_motor_speed.c](tests/test_motor_speed.c) | 单进程发送 `35 6B`，从五字节回复中解析带符号的转速，单位为 rpm |
-| [tests/test_motor_feedback.c](tests/test_motor_feedback.c) | 复用一个 CAN 句柄，按 1 Hz 计划执行 10 轮状态、位置和转速查询，详见 [周期采集回归](docs/m2_motor_query.md#连续反馈采集) |
+| [tests/test_motor_feedback.c](tests/test_motor_feedback.c) | 复用一个 CAN 句柄，按 1 Hz 计划执行 10 轮状态、位置和转速查询，分别输出完成时间戳与应用层 RTT，详见 [周期采集回归](docs/m2_motor_query.md#连续反馈采集) |
 | [tests/motor_query_cli.c](tests/motor_query_cli.c) | 共用 ID、帧类型和日志参数解析，管理单次查询的设备开关 |
 | [include/motor_query.h](include/motor_query.h)、[src/motor_query.c](src/motor_query.c) | 发送一次请求，按固定截止时间等待，匹配完整 ID，将有效数据长度传给对应的解析回调 |
 | [include/motor_protocol.h](include/motor_protocol.h)、[src/motor_protocol.c](src/motor_protocol.c) | 校验回复，解析四个状态标志、X 固件的实时角度和转速 |
@@ -35,7 +35,7 @@ RK3588 通过 Linux SocketCAN 查询 Y57 电机状态、实时位置和转速。
 
 ## 选择构建方式
 
-推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。**1 Hz 静止连续采集已通过离线和板端验收。** Ubuntu CTest 4/4 通过，22 个反馈场景均为 `OK`。六个 AArch64 程序交叉编译及预检通过，ADB 部署后板端 SHA-256 校验 6/6 通过。RK3588 完成 10 轮静止采集，位置和转速与驱动器显示一致，程序退出码为 0。详见 [验收记录](docs/automation.md#连续反馈采集的验收进度)。
+推荐在 Ubuntu 项目根目录使用 [构建与部署脚本](docs/automation.md)。**RTT 版已通过 Ubuntu CTest 4/4，29 个反馈场景均为 `OK`。** 六个 AArch64 程序经 ADB 部署，板端 SHA-256 校验 6/6 通过。RK3588 完成 10 轮静止采集，取得 30 个应用层耗时样本。详见 [验收记录](docs/automation.md#连续反馈采集的验收进度)。
 
 ```sh
 bash scripts/build.sh all && bash scripts/deploy.sh --dry-run

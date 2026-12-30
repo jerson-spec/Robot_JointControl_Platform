@@ -9,16 +9,19 @@ if not __debug__:
     sys.exit("Run without -O so the regression checks are active.")
 
 
-def expected_row(n, times):
+def expected_row(n, times, rtts):
     en, re, st, sp = ((n >> bit) & 1 for bit in range(4))
     status, position, speed = times
+    status_rtt, position_rtt, speed_rtt = rtts
     return (f"round [{n:02d}]: En:{en}, Re:{re}, St:{st}, Sp:{sp}, "
             f"angle:{n}.0°, rpm:-{n * 2}.0, t_status_ms:{status:.3f}, "
-            f"t_position_ms:{position:.3f}, t_speed_ms:{speed:.3f};")
+            f"t_position_ms:{position:.3f}, t_speed_ms:{speed:.3f}, "
+            f"status_rtt_ms:{status_rtt:.3f}, position_rtt_ms:{position_rtt:.3f}, "
+            f"speed_rtt_ms:{speed_rtt:.3f};")
 
 
 def check(binary, fault, at, rounds, sent, reads, elapsed, error="", *,
-          timer="", starts=None, waits=None, samples=None):
+          timer="", starts=None, waits=None, samples=None, rtts=None):
     # Request numbers start at 1. Requests 13, 14 and 15 belong to round 5.
     env = dict(os.environ, QUERY_CASE="feedback", QUERY_FAULT=fault,
                QUERY_AT=str(at), QUERY_TIMER=timer, LC_ALL="C")
@@ -28,16 +31,17 @@ def check(binary, fault, at, rounds, sent, reads, elapsed, error="", *,
         starts = list(range(0, ((sent + 2) // 3) * 1000, 1000))
     if waits is None:
         waits = starts[1:]
-    # Most replies take 100 ms. Specify absolute completion times for exceptions.
+    # Completion times include gaps between queries. Check RTTs independently.
     samples = samples or {}
+    rtts = rtts or {}
     expected = []
     for n in range(1, rounds + 1):
         start = starts[n - 1]
         times = samples.get(n, (start + 100, start + 200, start + 300))
-        expected.append(expected_row(n, times))
-    commands = (["3a", "36", "35"] * 10)[:sent]
+        expected.append(expected_row(n, times, rtts.get(n, (100, 100, 100))))
+    commands = ["3a", "36", "35"] * 10
     trace = (["fixture: open"] +
-             [f"fixture: tx=80000100/2/{cmd}6b" for cmd in commands] +
+             [f"fixture: tx=80000100/2/{cmd}6b" for cmd in commands[:sent]] +
              [f"fixture: sent={sent} reads={reads} elapsed={elapsed}"])
     for debug in (False, True):
         args = [binary, "100", "1"] + (["--debug"] if debug else [])
@@ -59,15 +63,19 @@ def check(binary, fault, at, rounds, sent, reads, elapsed, error="", *,
         diagnostics = [s for s in lines if not s.startswith(("fixture:", "timer:"))]
         errors = []
         if error:
-            errors = [error, f"round {rounds + 1} motor query error(0x{commands[-1]})!"]
+            errors = [error, f"round {rounds + 1} motor query error(0x{commands[at - 1]})!"]
+        elif fault == "negative_rtt":
+            errors = ["round 5 invalid timestamp after 0x36: elapsed = 4099.000 ms, rtt = -1.000 ms"]
         # Line numbers and strerror() text vary by build and platform.
         pattern = {
             "init_error": r"clock get time error!in line\(\d+\)",
             "round_error": r"clock_gettime during scheduling: .+",
             "sleep_error": r"clock sleep error: .+ in round \[2\]!",
         }.get(timer)
-        if fault == "timestamp_error":
-            pattern = rf"round {rounds + 1} clock_gettime failed after 0x{commands[-1].upper()}: .+"
+        if fault in ("start_error", "timestamp_error"):
+            phase = "before" if fault == "start_error" else "after"
+            cmd = commands[at - 1].upper()
+            pattern = rf"round {rounds + 1} clock_gettime failed {phase} 0x{cmd}: .+"
         if pattern:
             assert diagnostics and re.fullmatch(pattern, diagnostics[-1]), (label, p)
             errors = [diagnostics[-1]]
@@ -97,9 +105,11 @@ if __name__ == "__main__":
     check(binary, "silent", 1, 0, 1, 0, 500, "Timeout!")
     check(binary, "silent", 14, 4, 14, 13, 4600, "Timeout!")
     check(binary, "noise", 14, 4, 14, 18, 4600, "Timeout!")
-    check(binary, "other_id", 14, 10, 30, 31, 9300, samples={5: (4100, 4300, 4400)})
+    check(binary, "other_id", 14, 10, 30, 31, 9300,
+          samples={5: (4100, 4300, 4400)}, rtts={5: (100, 200, 100)})
     for fault in ("wrong_command", "over_limit"):
-        check(binary, fault, 15, 10, 30, 31, 9300, samples={5: (4100, 4200, 4400)})
+        check(binary, fault, 15, 10, 30, 31, 9300,
+              samples={5: (4100, 4200, 4400)}, rtts={5: (100, 100, 200)})
     check(binary, "send_error", 13, 4, 13, 12, 4000, "can write error")
     check(binary, "read_error", 15, 4, 15, 15, 4300, "can read error")
 
@@ -120,8 +130,20 @@ if __name__ == "__main__":
     check(binary, "normal", 0, 1, 3, 3, 300, timer="sleep_error", waits=[1000])
 
     check(binary, "normal", 0, 10, 30, 30, 9300, timer="fractional",
-          samples={1: (100.125, 200.250, 300.375)})
+          samples={1: (100.125, 200.250, 300.375)}, rtts={1: (100.125,) * 3})
     # A failed completion timestamp must stop round 5 at the exact request.
     for request, elapsed in ((13, 4100), (14, 4200), (15, 4300)):
         check(binary, "timestamp_error", request, 4, request, request, elapsed)
+
+    # The 7 ms gap is outside the call, the 5 ms send delay is inside it.
+    check(binary, "normal", 0, 10, 30, 30, 9300, timer="query_gap",
+          samples={1: (100, 207, 307)})
+    check(binary, "send_delay", 13, 10, 30, 30, 9300,
+          samples={5: (4105, 4205, 4305)}, rtts={5: (105, 100, 100)})
+    check(binary, "start_error", 1, 0, 0, 0, 0)
+    # Round 5 wakes up even if the status request never reaches the bus.
+    for request, elapsed in ((13, 4000), (14, 4100), (15, 4200)):
+        check(binary, "start_error", request, 4, request - 1, request - 1, elapsed,
+              waits=deadlines[:4])
+    check(binary, "negative_rtt", 14, 4, 14, 14, 4200)
     print(f"{binary}: OK (default + --debug)")
