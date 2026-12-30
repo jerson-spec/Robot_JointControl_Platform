@@ -11,6 +11,8 @@
 
 ## 1 Hz 周期采集验收结果
 
+**RTT 在线汇总版**通过 Ubuntu CTest 4/4，总耗时 0.71 s。`feedback_regression` 耗时 0.25 s，33 个场景均通过，覆盖默认和调试模式。新增首个样本延迟、末次越界恢复、末次超时及统计精度四项检查。[六程序部署校验通过](automation.md#rtt-在线汇总版)，[板端汇总](m2_motor_query.md#rk3588-在线汇总实测)已与逐轮数据对照。
+
 **单次查询耗时版**通过 Ubuntu CTest 4/4。`feedback_regression` 在 0.22 s 内完成 29 个场景的默认与调试模式检查。0.22 s 是测试进程的运行时间，各场景使用独立的模拟时钟。六个程序已部署并通过板端 SHA-256 校验。参见 [RTT 回归](m2_motor_query.md#单次查询耗时回归) 和 [板端数据](m2_motor_query.md#rk3588-单次查询耗时实测)。
 
 时间戳版已通过 Ubuntu 本机 CTest **4/4**。`position_parse`、`speed_parse`、`query_regression` 保持通过。[`feedback_regression`](m2_motor_query.md#连续反馈采集) 的 22 个场景全部通过，正常、跳过一个及跳过两个计划时刻的模拟总时间分别为 9300、10300、11300 ms。

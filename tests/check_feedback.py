@@ -20,6 +20,12 @@ def expected_row(n, times, rtts):
             f"speed_rtt_ms:{speed_rtt:.3f};")
 
 
+def expected_stats(name, values):
+    count = len(values)
+    return (f"{name:<8} count={count:02d} min={min(values):.3f} "
+            f"avg={sum(values) / count:.3f} max={max(values):.3f} ms")
+
+
 def check(binary, fault, at, rounds, sent, reads, elapsed, error="", *,
           timer="", starts=None, waits=None, samples=None, rtts=None):
     # Request numbers start at 1. Requests 13, 14 and 15 belong to round 5.
@@ -35,10 +41,15 @@ def check(binary, fault, at, rounds, sent, reads, elapsed, error="", *,
     samples = samples or {}
     rtts = rtts or {}
     expected = []
-    for n in range(1, rounds + 1):
+    # Compute summaries from the scenario inputs, before formatting any RTT.
+    measurements = [rtts.get(n, (100, 100, 100)) for n in range(1, rounds + 1)]
+    for n, values in enumerate(measurements, 1):
         start = starts[n - 1]
         times = samples.get(n, (start + 100, start + 200, start + 300))
-        expected.append(expected_row(n, times, rtts.get(n, (100, 100, 100))))
+        expected.append(expected_row(n, times, values))
+    if rounds == 10:
+        for name, values in zip(("status", "position", "speed"), zip(*measurements)):
+            expected.append(expected_stats(name, values))
     commands = ["3a", "36", "35"] * 10
     trace = (["fixture: open"] +
              [f"fixture: tx=80000100/2/{cmd}6b" for cmd in commands[:sent]] +
@@ -146,4 +157,17 @@ if __name__ == "__main__":
         check(binary, "start_error", request, 4, request - 1, request - 1, elapsed,
               waits=deadlines[:4])
     check(binary, "negative_rtt", 14, 4, 14, 14, 4200)
+
+    # Check both ends of the sample window and failure on the last request.
+    check(binary, "send_delay", 1, 10, 30, 30, 9300,
+          samples={1: (105, 205, 305)}, rtts={1: (105, 100, 100)})
+    check(binary, "over_limit", 30, 10, 30, 31, 9400,
+          samples={10: (9100, 9200, 9400)}, rtts={10: (100, 100, 200)})
+    check(binary, "silent", 30, 9, 30, 29, 9700, "Timeout!")
+    # Four extra 1.4 us delays give 100.001 ms on average at display precision.
+    # Averaging already printed rows would incorrectly yield 100.000 ms.
+    check(binary, "normal", 0, 10, 30, 30, 9300, timer="stats_precision",
+          samples={n: tuple((n - 1) * 1000 + t for t in (100.0014, 200.0014, 300.0014))
+                   for n in range(1, 5)},
+          rtts={n: (100.0014, 100, 100) for n in range(1, 5)})
     print(f"{binary}: OK (default + --debug)")

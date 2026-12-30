@@ -7,6 +7,14 @@
 #include "motor_protocol.h"
 #include "motor_query_cli.h"
 
+typedef struct {
+    unsigned int count;
+    double min_ms;
+    double max_ms;
+    double sum_ms;
+} rtt_stats_t;
+
+
 static int time_after(struct timespec a, struct timespec b)
 {
     return a.tv_sec > b.tv_sec ||
@@ -19,6 +27,27 @@ static double elapsed_ms(struct timespec start, struct timespec end)
                          + (end.tv_nsec - start.tv_nsec);
 
     return elapsed_ns / 1000000.0;
+}
+
+static void rtt_stats_update(rtt_stats_t *stats, double rtt_ms)
+{
+	if(stats->count == 0)
+		stats->max_ms = stats->min_ms = rtt_ms;
+	else{
+		if(rtt_ms > stats->max_ms)	stats->max_ms = rtt_ms;
+		if(rtt_ms < stats->min_ms)	stats->min_ms = rtt_ms;
+	}
+	stats->sum_ms += rtt_ms;
+	stats->count++;
+}
+
+static void rtt_stats_print(const char *name, const rtt_stats_t *stats)
+{
+	if(stats->count == 0)
+		return;
+	else
+		printf("%-8s count=%02u min=%.3f avg=%.3f max=%.3f ms\n",name, stats->count,
+			stats->min_ms, stats->sum_ms / stats->count, stats->max_ms);
 }
 
 static int motor_query_timed(can_t *can, canid_t id, uint8_t command,
@@ -54,6 +83,7 @@ static int motor_query_timed(can_t *can, canid_t id, uint8_t command,
                 round + 1, command, *t_elapsed_ms, *t_rtt_ms);
         return -1;
     }
+	
     return 0;
 }
 
@@ -75,6 +105,10 @@ int main(int argc, char **argv)
             goto close;
         }
         const struct timespec t0 = next;
+		
+		rtt_stats_t status_stats = {0};
+		rtt_stats_t position_stats = {0};
+		rtt_stats_t speed_stats = {0};
 
         /* 10 轮顺序查询，共用同一个接收队列。 */
         for (int i = 0; i < 10; ++i) {
@@ -84,7 +118,7 @@ int main(int argc, char **argv)
             struct timespec cur;
             double t_status_ms, t_position_ms, t_speed_ms;
             double status_rtt_ms, position_rtt_ms, speed_rtt_ms;
-
+			
             if (i > 0) {
                 next.tv_sec += 1;
 
@@ -121,6 +155,10 @@ int main(int argc, char **argv)
                                   t0, &t_speed_ms, &speed_rtt_ms, i) != 0)
                 goto close;
 
+			rtt_stats_update(&status_stats  , status_rtt_ms);
+			rtt_stats_update(&position_stats, position_rtt_ms);
+			rtt_stats_update(&speed_stats   , speed_rtt_ms);
+
             printf("round [%02d]: En:%d, Re:%d, St:%d, Sp:%d, angle:%.1f°, rpm:%.1f, "
                    "t_status_ms:%.3f, t_position_ms:%.3f, t_speed_ms:%.3f, "
                    "status_rtt_ms:%.3f, position_rtt_ms:%.3f, speed_rtt_ms:%.3f;\n",
@@ -129,6 +167,11 @@ int main(int argc, char **argv)
                    t_status_ms, t_position_ms, t_speed_ms,
                    status_rtt_ms, position_rtt_ms, speed_rtt_ms);
         }
+		
+		rtt_stats_print("status"  , &status_stats);
+		rtt_stats_print("position", &position_stats);
+		rtt_stats_print("speed"   , &speed_stats);
+		
         ret = 0;
     }
 close:

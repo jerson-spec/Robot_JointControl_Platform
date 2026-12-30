@@ -563,5 +563,18 @@
   feat(feedback): measure per-query RTT for motor feedback acquisition
   ```
 
-  
 
+
+ #   [ feat(feedback): add per-command RTT statistics for motor feedback ]——26_12_30
+
+- 接下来统计这十轮下来三项查询每个查询对应消耗时间的统计：包括最小值、最大值和平均值。只需要用一个结构体囊括这些表示（最小值、最大值、总和值、轮次），在每一轮即将结束之前调用一个函数将当前计算得到的 *_rtt_ms 值与结构体里的值进行比较并更新最小值，最大值、更新轮次和总和值，最后在 for 循环退出后将三项查询最小值、最大值、平均值打印出来即可，因为涉及到三项查询都要打印，因此也用一个函数封装打印操作；——（注意初始时结构体里成员均为 0 ，所以不能直接比较最小值，正确的做法是拿第一轮计算得到的对应查询的初始 rtt 数据赋给结构体成员里的最小值、最大值，之后的轮次再来比较更新它）；
+
+- 如上，修改测试文件和脚本，上机实验，实验结果符合预期，三项查询的耗时均在一毫秒内（0.5,0.6,0.7不等，具体见文档 [m2_motor_query.md](./m2_motor_query.md)）;
+
+  code -> git:
+
+  ```
+  feat(feedback): add per-command RTT statistics for motor feedback
+  ```
+
+  

@@ -123,6 +123,10 @@ int clock_gettime(int clock_id, struct timespec *ts)
     /* 首轮每次等待多耗时 125 微秒。下一轮仍按整秒目标唤醒。 */
     if (timing("fractional") && elapsed_ms <= 300)
         ts->tv_nsec += (elapsed_ms / 100) * 125000L;
+    /* 前四轮从状态回复起增加 1.4 微秒，保留到本轮结束。
+       后两条命令的起止时刻一起平移，只有状态 RTT 增加。 */
+    if (timing("stats_precision") && elapsed_ms < 4000 && elapsed_ms % 1000 >= 100)
+        ts->tv_nsec += 1400L;
     if (init) {
         round_ready = 1;
         if (timing("startup_gap"))
