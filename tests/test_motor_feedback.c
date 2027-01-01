@@ -14,6 +14,19 @@ typedef struct {
     double sum_ms;
 } rtt_stats_t;
 
+typedef struct{
+	unsigned int attempts;
+	unsigned int success;
+	unsigned int timeouts;
+	unsigned int errors;
+	unsigned int time_errors;
+}query_stats_t;
+
+enum feedback_time_error{
+	FEEDBACK_START_TIME_ERROR = -3,
+	FEEDBACK_END_TIME_ERROR = -4,
+	FEEDBACK_INVALID_TIME = -5,
+};
 
 static int time_after(struct timespec a, struct timespec b)
 {
@@ -41,6 +54,38 @@ static void rtt_stats_update(rtt_stats_t *stats, double rtt_ms)
 	stats->count++;
 }
 
+static void query_stats_update(query_stats_t *stats, int ret)
+{
+    switch (ret) {
+    case MOTOR_QUERY_OK:
+		stats->attempts ++;
+		stats->success ++;
+        break;
+
+    case MOTOR_QUERY_ERROR:
+		stats->attempts ++;
+		stats->errors ++;
+        break;
+
+    case MOTOR_QUERY_TIMEOUT:
+		stats->attempts ++;
+		stats->timeouts ++;
+        break;
+
+    case FEEDBACK_START_TIME_ERROR:
+		stats->time_errors ++;
+        break;
+
+    case FEEDBACK_END_TIME_ERROR:
+    case FEEDBACK_INVALID_TIME:
+		stats->attempts ++;
+		stats->success ++;
+		stats->time_errors ++;
+        break;
+    }
+}
+
+
 static void rtt_stats_print(const char *name, const rtt_stats_t *stats)
 {
 	if(stats->count == 0)
@@ -50,28 +95,53 @@ static void rtt_stats_print(const char *name, const rtt_stats_t *stats)
 			stats->min_ms, stats->sum_ms / stats->count, stats->max_ms);
 }
 
+static void query_stats_print(const char *name, const query_stats_t *stats)
+{
+	if(stats->attempts == 0)
+		printf("%-8s attempts=%02u success=%02u timeout=%02u error=%u "
+			"time_error=%u rate=N/A\n",name, stats->attempts, stats->success, 
+			 stats->timeouts,  stats->errors, stats->time_errors);
+	else{
+		double rate = 100.0 * stats->success / stats->attempts;
+		printf("%-8s attempts=%02u success=%02u timeout=%02u error=%u "
+			"time_error=%u rate=%.2f%%\n",name, stats->attempts,  stats->success, 
+			 stats->timeouts,  stats->errors,  stats->time_errors, rate);
+	}
+}
+
+
+/*
+*	return value:
+*		(-1)、(-2): Query errors are propagated unchanged from motor_query(). 
+*		FEEDBACK_START_TIME_ERROR	(-3):	Failed to retrieve before query!
+*		FEEDBACK_END_TIME_ERROR		(-4):	Failed to retrieve after query!
+*		FEEDBACK_INVALID_TIME		(-5):	Abnormal timestamp or RTT!
+*		(0) for success!
+*/
 static int motor_query_timed(can_t *can, canid_t id, uint8_t command,
                              motor_reply_fn parse_reply, void *result,
                              struct timespec t0, double *t_elapsed_ms, 
                              double *t_rtt_ms, int round)
 {
+	int ret;
     struct timespec t_now;
     struct timespec t_start;
     if (clock_gettime(CLOCK_MONOTONIC, &t_start) != 0) {
         fprintf(stderr, "round %d clock_gettime failed before 0x%02X: %s\n",
                 round + 1, command, strerror(errno));
-        return -1;
+        return FEEDBACK_START_TIME_ERROR;
     }
-	
-    if (motor_query(can, id, command, parse_reply, result) != 0) {
+
+	ret = motor_query(can, id, command, parse_reply, result);
+    if (ret != 0) {
         fprintf(stderr, "round %d motor query error(0x%x)!\n", round + 1, command);
-        return -1;
+        return ret;
     }
 
     if (clock_gettime(CLOCK_MONOTONIC, &t_now) != 0) {
         fprintf(stderr, "round %d clock_gettime failed after 0x%02X: %s\n",
                 round + 1, command, strerror(errno));
-        return -1;
+        return FEEDBACK_END_TIME_ERROR;
     }
 
     *t_elapsed_ms = elapsed_ms(t0, t_now);
@@ -81,7 +151,7 @@ static int motor_query_timed(can_t *can, canid_t id, uint8_t command,
         fprintf(stderr, "round %d invalid timestamp after 0x%02X: "
 				"elapsed = %.3f ms, rtt = %.3f ms\n",
                 round + 1, command, *t_elapsed_ms, *t_rtt_ms);
-        return -1;
+        return FEEDBACK_INVALID_TIME;
     }
 	
     return 0;
@@ -96,7 +166,11 @@ int main(int argc, char **argv)
     can_t can;
     can_init(&can);
     int ret = can_open(&can);
-
+	
+	query_stats_t status_query_stats = {0};
+	query_stats_t position_query_stats = {0};
+	query_stats_t speed_query_stats = {0};
+	
     if (ret == 0) {
         ret = -1;
         struct timespec next;
@@ -106,13 +180,14 @@ int main(int argc, char **argv)
         }
         const struct timespec t0 = next;
 		
-		rtt_stats_t status_stats = {0};
-		rtt_stats_t position_stats = {0};
-		rtt_stats_t speed_stats = {0};
-
+		rtt_stats_t status_rtt_stats = {0};
+		rtt_stats_t position_rtt_stats = {0};
+		rtt_stats_t speed_rtt_stats = {0};
+		
         /* 10 轮顺序查询，共用同一个接收队列。 */
         for (int i = 0; i < 10; ++i) {
             int err;
+			int val;
             motor_status_t status;
             double position, speed;
             struct timespec cur;
@@ -141,23 +216,32 @@ int main(int argc, char **argv)
             }
 
             /** status **/
-            if (motor_query_timed(&can, id, MOTOR_STATUS, status_reply, &status,
-                                  t0, &t_status_ms, &status_rtt_ms, i) != 0)
+			val = motor_query_timed(&can, id, MOTOR_STATUS, status_reply, &status,
+				t0, &t_status_ms, &status_rtt_ms, i);
+			query_stats_update(&status_query_stats, val);
+			
+            if (val != 0)
                 goto close;
 
             /** position **/
-            if (motor_query_timed(&can, id, MOTOR_POSITION, position_reply, &position,
-                                  t0, &t_position_ms, &position_rtt_ms, i) != 0)
+			val = motor_query_timed(&can, id, MOTOR_POSITION, position_reply, &position,
+				t0, &t_position_ms, &position_rtt_ms, i);
+			query_stats_update(&position_query_stats, val);
+			
+            if (val != 0)
                 goto close;
 
             /** speed **/
-            if (motor_query_timed(&can, id, MOTOR_SPEED, speed_reply, &speed,
-                                  t0, &t_speed_ms, &speed_rtt_ms, i) != 0)
+			val = motor_query_timed(&can, id, MOTOR_SPEED, speed_reply, &speed,
+                 t0, &t_speed_ms, &speed_rtt_ms, i);
+			 query_stats_update(&speed_query_stats, val);
+			 
+            if (val != 0)
                 goto close;
 
-			rtt_stats_update(&status_stats  , status_rtt_ms);
-			rtt_stats_update(&position_stats, position_rtt_ms);
-			rtt_stats_update(&speed_stats   , speed_rtt_ms);
+			rtt_stats_update(&status_rtt_stats  , status_rtt_ms);
+			rtt_stats_update(&position_rtt_stats, position_rtt_ms);
+			rtt_stats_update(&speed_rtt_stats   , speed_rtt_ms);
 
             printf("round [%02d]: En:%d, Re:%d, St:%d, Sp:%d, angle:%.1f°, rpm:%.1f, "
                    "t_status_ms:%.3f, t_position_ms:%.3f, t_speed_ms:%.3f, "
@@ -168,13 +252,17 @@ int main(int argc, char **argv)
                    status_rtt_ms, position_rtt_ms, speed_rtt_ms);
         }
 		
-		rtt_stats_print("status"  , &status_stats);
-		rtt_stats_print("position", &position_stats);
-		rtt_stats_print("speed"   , &speed_stats);
+		rtt_stats_print("status"  , &status_rtt_stats);
+		rtt_stats_print("position", &position_rtt_stats);
+		rtt_stats_print("speed"   , &speed_rtt_stats);
 		
         ret = 0;
     }
 close:
+	query_stats_print("status"	, &status_query_stats);
+	query_stats_print("position", &position_query_stats);
+	query_stats_print("speed"   , &speed_query_stats);
+	
     can_close(&can);
     return ret;
 }

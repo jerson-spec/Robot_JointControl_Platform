@@ -15,7 +15,7 @@
   ```
 
   ```
-   tag: milestone/m1-can-communication
+   tag: m1-can
   ```
 
 
@@ -285,7 +285,7 @@
   docs: record successful CMake build and RK3588 regression validation
   ```
    ```
-   tag: milestone/m2-status-position 
+   tag: m2.1-status-position
    ```
 
 
@@ -577,4 +577,71 @@
   feat(feedback): add per-command RTT statistics for motor feedback
   ```
 
+  ```
+  tag: m2.2-feedback
+  ```
+
   
+
+#   [ communication: classify query results and track communication statistics ]——27_01_01
+
+- `motor_query.c` 中 motor_query 函数里的错误现在都是返回 -1，我们作一个区分：`motor_query.h`里用一个 enum 定义两种错误 MOTOR_QUERY_ERROR 和 MOTOR_QUERY_TIMEOUT、正常返回值定义为 MOTOR_QUERY_OK，之后程序中原有的都是返回 -1 就可以改成：left <= 0 超时处改为 return MOTOR_QUERY_TIMEOUT，其余 return MOTOR_QUERY_ERROR ，最后正常位置 return MOTOR_QUERY_OK；——（这里注意**枚举常量可以直接作为整数返回，无须先声明一个枚举类型变量。**因此我一开始先定义一个枚举变量之后再使用的做法是多此一举的）；
+
+- 这样 `test_motor_feedback.c `中调用 motor_query  函数的 motor_query_timed 就可以接到这几种处理结果并进一步返回给下面调用 motor_query_timed 函数的 main 中。除此之外，motor_query_timed 函数中本身也存在额外的“获取当前时间”、“解析 elapsed 时间”的错误，于是我们在这个文件中照猫画虎也用一个 enum 列出这几种错误 FEEDBACK_START_TIME_ERROR、FEEDBACK_END_TIME_ERROR、FEEDBACK_INVALID_TIME，并在 motor_query_timed 函数中判断失败后直接返回，成功就 return 0。注意主函数 main 中最后的返回值目前还是只有 -1 和 0 两种情况，即失败和成功；
+
+- 上面 motor_query、motor_query_timed 作了错误的细分后下面可以进一步应用：应用到**通信统计成功率**上：在 `test_motor_feedback.c `中新建一个结构体 query_stats_t 统计各种指标，包括 attempts、success、timeouts、errors、time_errors:
+
+  | 返回值 | 查询尝试 | 查询成功 | 超时 | 其他查询错误 | 测量错误 |
+  | ------ | -------- | -------- | ---- | ------------ | -------- |
+  | `0`    | +1       | +1       | —    | —            | —        |
+  | `-1`   | +1       | —        | —    | +1           | —        |
+  | `-2`   | +1       | —        | +1   | —            | —        |
+  | `-3`   | —        | —        | —    | —            | +1       |
+  | `-4`   | +1       | +1       | —    | —            | +1       |
+  | `-5`   | +1       | +1       | —    | —            | +1       |
+
+  之后在 main 中调用 motor_query_timed 的位置之后判断返回值，再根据返回值修改结构体里的各项数据（利用到我们编写的 query_stats_update 函数，里面是一连串 switch case 的判断；注意FEEDBACK_END_TIME_ERROR 和 FEEDBACK_INVALID_TIME 的情况下不要忘记把 success 变量 ++——能够执行到 `-4` 和 `-5` 的位置，说明电机查询已经成功），最后在 goto 的位置（即程序即将退出之前的位置）利用打印通信统计成功率的函数（也是我们提供，做的事很简单：把对应三种情况（status,position,speed）各自的 query_stats_t 结构体里的各项成员值打印出来；这里注意对应 attempts = 0 的情况不能简单滤掉：
+
+  考虑一个场景：程序启动后，第一次状态查询前取时就失败了。
+
+  ```
+  attempts    = 0
+  success     = 0
+  timeouts    = 0
+  errors      = 0
+  time_errors = 1
+  ```
+
+  此时虽然尚未发起查询，却已经发生了一次测量错误。
+
+  因此正确的做法是区分两种情况：
+
+  | 条件            | 处理方式                   |
+  | --------------- | -------------------------- |
+  | `attempts > 0`  | 正常计算并打印成功率       |
+  | `attempts == 0` | 打印计数，成功率显示 `N/A` |
+
+  ）计算并打印结构体各项成员、 success / attempts （即 rate ）的值（结果以浮点数、百分比的形式），即可；
+
+- 之后由 ai 修改测试文件和脚本，新增两个文件：
+  
+  - [tests/test_query_results.c](D:/Desktop/.hidden/WorkSpace/ChatGPT/Robot_JointControl_Platform/tests/test_query_results.c)
+  - [tests/check_query_results.py](D:/Desktop/.hidden/WorkSpace/ChatGPT/Robot_JointControl_Platform/tests/check_query_results.py)
+
+  增加了独立的本机测试入口，直接获取函数返回值，检查错误码在不同调用层之间的传播；并将连续反馈场景从 33 个增加到 38 个，增加通信统计检查；
+  
+  之后 Vm 上验收，ctest 5/5 通过，`query_results` 共 43 项返回值检查通过，`feedback_regression` 共 38 个场景通过，默认和 `--debug` 两种模式通过；
+
+  具体解释见 obsidian；
+
+  
+  code -> git:
+  
+  ```
+  communication: classify query results and track communication statistics
+  ```
+  
+  
+  
+  
+

@@ -4,7 +4,7 @@
 
 | 命令 | 作用 | 是否连接开发板 |
 | --- | --- | --- |
-| `bash scripts/build.sh host` | 配置 `build-host/`，编译并运行四项 CTest。省略参数时默认执行此项 | 否 |
+| `bash scripts/build.sh host` | 配置 `build-host/`，编译并运行五项 CTest。省略参数时默认执行此项 | 否 |
 | `bash scripts/build.sh arm` | 交叉编译到 `build-arm/`，检查 SocketCAN 源文件和六个 ELF，生成校验清单 | 否 |
 | `bash scripts/build.sh all` | 先跑本机测试，成功后才执行交叉编译 | 否 |
 | `bash scripts/deploy.sh --dry-run` | 检查本地产物、源码与清单，输出计划部署的文件及目录 | 否 |
@@ -13,6 +13,18 @@
 脚本使用已有的 [CMake 目标](../CMakeLists.txt)。Ubuntu 端另需 `file` 和 `sha256sum`，实际部署还需 `adb`。本机测试需要 Python 3.7 或更高版本。只用 `build.sh host` 时无需配置 RK3588 工具链。
 
 ## 连续反馈采集的验收进度
+
+### 查询分类与通信统计版
+
+Ubuntu 离线验收已通过。以下三条命令均返回 0，详细回归沿用本机模拟收发和时钟。
+
+| 在项目根目录执行 | 已确认的结果 |
+| --- | --- |
+| `bash scripts/build.sh host` | CTest 5/5 通过 |
+| `(cd build-host && ctest -V -R query_results)` | 43 项返回值检查全部通过 |
+| `(cd build-host && ctest -V -R feedback_regression)` | 38 个反馈场景全部通过，各覆盖默认和 `--debug` 两种模式 |
+
+Windows 使用 MSVC、Ninja 和本地兼容头也通过了这五项测试。此版尚未单独确认 `make check`、交叉编译、部署或 RK3588 实测。下文的 4/4 和部署校验 6/6 均对应此前版本。
 
 ### RTT 在线汇总版
 
@@ -79,7 +91,7 @@ bash scripts/build.sh host
 echo $?
 ```
 
-应看到 `position_parse`、`speed_parse`、`query_regression` 和 `feedback_regression` 四项通过，退出码为 `0`。脚本会核对 CTest 是否发现全部四项测试。进入 `build-host/` 后可用 `ctest -V -R feedback_regression` 查看[各场景预期](m2_motor_query.md#连续反馈采集)。部署脚本不会读取模拟程序。
+脚本会检查 `position_parse`、`speed_parse`、`query_results`、`query_regression` 和 `feedback_regression` 是否齐全。五项均应通过，退出码为 `0`。进入 `build-host/` 后可用 `ctest -V -R 'query_results|feedback_regression'` 查看[函数返回值和逐场景结果](m2_motor_query.md#查询结果分类与通信统计)。部署脚本不会读取模拟程序。
 
 加入转速查询前，Ubuntu 已通过 `host` 验收。另一次从 `scripts/` 执行 `./build.sh all` 时，两个测试也都通过，CTest 共耗时 0.17 s。随后 ARM 分支完成四个目标的链接，在检查第一个文件时遇到下述格式兼容问题。
 
@@ -135,7 +147,8 @@ echo $?
 保留完整输出、退出码和驱动器屏幕读数，按下列标准核对。
 
 - 从 `round [01]` 到 `round [10]` 连续输出 10 行，每行包含四个状态位、角度、转速、三个完成时间戳和三个 RTT。无超时、通信或取时错误，退出码为 `0`。
-- 全部成功后，按 `status`、`position`、`speed` 顺序打印三行，各有 `count=10` 和 `min/avg/max`。最小值、最大值可直接核对。平均值按未舍入样本计算，逐行输出仅保留三位小数，复算时考虑显示精度。提前退出时应保留此前完整行，不打印成功汇总。
+- 全部成功后，按 `status`、`position`、`speed` 顺序打印三行 RTT 汇总，各有 `count=10` 和 `min/avg/max`。平均值按未舍入样本计算。提前失败时保留此前完整行，跳过 RTT 汇总。
+- 最后按相同顺序打印三行查询统计。正常完成时每条命令均为 `attempts=10 success=10` 和 `rate=100.00%`。采集中途失败时也要核对已发起的查询、超时、其他错误和测量错误，未发起查询的命令显示 `rate=N/A`。
 - 转速与静止读数一致，位置与驱动器显示相符。静止时角度可以非零，状态位按实际工况核对。
 - 每轮满足 `0 ≤ t_status_ms ≤ t_position_ms ≤ t_speed_ms`，下一轮状态时间不早于上一轮转速时间。相邻两轮同一字段通常相差约 1000 ms。首轮立即开始，10 轮只有 9 个计划间隔。若出现约 2 秒或更长的间隔，保留原始数据排查跳周期或调度延迟。
 

@@ -15,7 +15,7 @@ build_host() {
         # CTest 在未发现测试时也可能返回成功，先核对必需测试。
         local listing test_name
         listing=$(ctest -N)
-        for test_name in position_parse speed_parse query_regression feedback_regression; do
+        for test_name in position_parse speed_parse query_results query_regression feedback_regression; do
             if ! grep -Eq "Test +#[0-9]+: $test_name$" <<< "$listing"; then
                 echo "Missing CTest case: $test_name" >&2
                 exit 1

@@ -40,7 +40,7 @@ int motor_query(can_t *can, canid_t id, uint8_t command,
                 motor_reply_fn parse_reply, void *result)
 {
     if (!can || can->fd < 0 || !parse_reply || !result)
-        return -1;
+		return MOTOR_QUERY_ERROR;
 
     const struct can_frame tx = {
         .can_id = id,
@@ -48,23 +48,23 @@ int motor_query(can_t *can, canid_t id, uint8_t command,
         .data = {command, MOTOR_CHECK_BYTE},
     };
     if (can_send_frame(can, &tx) < 0)
-        return -1;
+		return MOTOR_QUERY_ERROR;
 
     /* 每次查询只发送一次。无关帧、无效回复和信号中断共用这个截止时间。 */
     int64_t start = monotonic_ns();
     if (start < 0)
-        return -1;
+		return MOTOR_QUERY_ERROR;
     const int64_t deadline = start + QUERY_TIMEOUT_MS * NS_PER_MS;
     struct pollfd fds = {.fd = can->fd, .events = POLLIN};
 
     for (;;) {
         int64_t now = monotonic_ns();
         if (now < 0)
-            return -1;
+			return MOTOR_QUERY_ERROR;
         int64_t left = deadline - now;
         if (left <= 0) {
             fprintf(stderr, "Timeout!\n");
-            return -1;
+			return MOTOR_QUERY_TIMEOUT;
         }
 
         /* poll 的毫秒参数向上取整，返回 0 时以单调时钟为准。 */
@@ -74,18 +74,18 @@ int motor_query(can_t *can, canid_t id, uint8_t command,
             if (errno == EINTR)
                 continue;
             perror("poll");
-            return -1;
+			return MOTOR_QUERY_ERROR;
         }
         if (ready == 0)
             continue;
         if ((fds.revents & (POLLERR | POLLHUP | POLLNVAL)) || !(fds.revents & POLLIN)) {
             fprintf(stderr, "CAN poll error: 0x%x\n", fds.revents);
-            return -1;
+			return MOTOR_QUERY_ERROR;
         }
 
         struct can_frame rx;
         if (can_recv_frame(can, &rx) < 0)
-            return -1;
+			return MOTOR_QUERY_ERROR;
         if (motor_debug_enabled())
             can_print_frame(stderr, &rx);
         if (rx.can_id != tx.can_id) {
@@ -96,6 +96,6 @@ int motor_query(can_t *can, canid_t id, uint8_t command,
         int ret = parse_reply(rx.data, rx.can_dlc, result);
         MOTOR_DEBUG("ret   = %d\n", ret);
         if (ret == 0)
-            return 0;
+			return MOTOR_QUERY_OK;
     }
 }

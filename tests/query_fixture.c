@@ -13,7 +13,7 @@
 #define CLOCK_ORIGIN_MS 12950
 
 static int elapsed_ms, sends, reads;
-static int polls, request_reads, clocks_after_rx;
+static int polls, request_reads, clocks_after_rx, request_clocks;
 static struct can_frame request;
 static const char *current;
 static int feedback;
@@ -60,7 +60,7 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
     request = *frame;
     ++sends;
     /* 等待上限和首帧故障按请求计算，收发次数与模拟时间按进程累计。 */
-    polls = request_reads = clocks_after_rx = 0;
+    polls = request_reads = clocks_after_rx = request_clocks = 0;
     if (feedback) {
         if (frame->data[0] == 0x3a)
             fprintf(stderr, "timer: start=%d\n", elapsed_ms);
@@ -87,7 +87,15 @@ int clock_gettime(int clock_id, struct timespec *ts)
         errno = EIO;
         return -1;
     }
-    /* 取时故障只注入正常回复之后，避开查询内部的超时计时。 */
+    /* 发送后、首次读取前的前两次取时分别建立截止时间和计算剩余预算。 */
+    if (sends > 0 && request_reads == 0) {
+        ++request_clocks;
+        if ((request_clocks == 1 && scenario("internal_clock")) ||
+            (request_clocks == 2 && scenario("wait_clock"))) {
+            errno = EIO;
+            return -1;
+        }
+    }
     if (feedback && request_reads > 0)
         ++clocks_after_rx;
     /* 状态查询在初始化或唤醒后开始。位置和转速在上一条完成取时后开始。
@@ -176,6 +184,12 @@ int poll(struct pollfd *fds, nfds_t count, int timeout)
         return 0;
     }
     elapsed_ms += 100;
+    if (scenario("poll_failure")) {
+        errno = EIO;
+        return -1;
+    }
+    if (scenario("early_zero") && polls == 1)
+        return 0;
     if (scenario("interrupt") && polls == 1) {
         errno = EINTR;
         return -1;

@@ -11,6 +11,8 @@
 
 ## 1 Hz 周期采集验收结果
 
+**查询分类与通信统计版**已通过 Ubuntu CTest 5/5。新增的 `query_results` 覆盖 43 项函数返回值检查。原有 `feedback_regression` 保留 33 个场景并新增 5 个，全部 38 个场景均通过默认与调试模式。[验收命令和版本范围](automation.md#查询分类与通信统计版)单独记录。仅本机构建新增 `test_query_results`，板端程序清单仍为六项。
+
 **RTT 在线汇总版**通过 Ubuntu CTest 4/4，总耗时 0.71 s。`feedback_regression` 耗时 0.25 s，33 个场景均通过，覆盖默认和调试模式。新增首个样本延迟、末次越界恢复、末次超时及统计精度四项检查。[六程序部署校验通过](automation.md#rtt-在线汇总版)，[板端汇总](m2_motor_query.md#rk3588-在线汇总实测)已与逐轮数据对照。
 
 **单次查询耗时版**通过 Ubuntu CTest 4/4。`feedback_regression` 在 0.22 s 内完成 29 个场景的默认与调试模式检查。0.22 s 是测试进程的运行时间，各场景使用独立的模拟时钟。六个程序已部署并通过板端 SHA-256 校验。参见 [RTT 回归](m2_motor_query.md#单次查询耗时回归) 和 [板端数据](m2_motor_query.md#rk3588-单次查询耗时实测)。
@@ -51,14 +53,15 @@ cmake --build build-host --parallel
 echo $?
 ```
 
-应看到四项测试通过，最后的退出码为 `0`。
+当前查询分类与通信统计版应看到五项测试通过，最后的退出码为 `0`。
 
 | 测试 | 检查内容 |
 | --- | --- |
 | `position_parse` | [离线样例](../tests/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
 | `speed_parse` | [转速解析测试](../tests/test_motor_speed_parse.c) 遍历两种符号和 0～5000 的全部幅值，检查 8 组非法输入及失败时的输出保护 |
+| `query_results` | [返回值检查](../tests/check_query_results.py) 通过[本机专用入口](../tests/test_query_results.c) 对照公共查询、单次 CLI 辅助函数和带时间测量的查询，检查返回值、输出对象和收发次数 |
 | `query_regression` | [自动化脚本](../tests/check_queries.py) 逐一执行状态、位置和转速程序，覆盖错误帧恢复、超时和异常退出 |
-| `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对 10 轮请求顺序、等待目标、模拟开始时刻、三项完成时间戳及 RTT，覆盖中断、错过周期、异常恢复和取时失败退出 |
+| `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对请求顺序、等待目标、时间戳、RTT 和三项通信统计，覆盖中断、错过周期、异常恢复和取时失败退出 |
 
 在 `build-host/` 运行 `ctest -V -R query_regression` 可查看三个程序各自的 `OK`。转速测试包含 ±29.1 rpm、零速、±500.0 rpm，以及先收到 `0x1389` 越界幅值再收到有效回复的场景。
 

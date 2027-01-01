@@ -65,6 +65,11 @@ foreach(tool IN ITEMS test_motor_status test_motor_position test_motor_speed tes
 endforeach()
 
 if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(test_query_results tests/test_query_results.c)
+    target_link_libraries(test_query_results PRIVATE motor_query_cli)
+    add_test(NAME query_results
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_query_results.py"
+                $<TARGET_FILE:test_query_results>)
     add_test(NAME query_regression
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_queries.py"
                 $<TARGET_FILE:test_motor_status>

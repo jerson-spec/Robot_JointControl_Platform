@@ -8,6 +8,9 @@ from itertools import zip_longest
 if not __debug__:
     sys.exit("Run without -O so the regression checks are active.")
 
+COMMANDS = ("3a", "36", "35")
+NAMES = ("status", "position", "speed")
+
 
 def expected_row(n, times, rtts):
     en, re, st, sp = ((n >> bit) & 1 for bit in range(4))
@@ -24,6 +27,23 @@ def expected_stats(name, values):
     count = len(values)
     return (f"{name:<8} count={count:02d} min={min(values):.3f} "
             f"avg={sum(values) / count:.3f} max={max(values):.3f} ms")
+
+
+def expected_queries(sent, fault, at):
+    # Count the scheduled send attempts in the scenario, including a failed
+    # write. A start_error targets the next command, which was never sent.
+    for cmd, name in zip(COMMANDS, NAMES):
+        attempts = sent.count(cmd)
+        affected = at > 0 and COMMANDS[(at - 1) % len(COMMANDS)] == cmd
+        timeouts = int(affected and fault in ("silent", "noise"))
+        errors = int(affected and fault in ("send_error", "read_error", "poll_error",
+                                           "poll_failure", "internal_clock", "wait_clock"))
+        time_errors = int(affected and fault in ("start_error", "timestamp_error", "negative_rtt"))
+        # A valid reply still counts if the completion timestamp or RTT is bad.
+        success = attempts - timeouts - errors
+        rate = f"{100 * success / attempts:.2f}%" if attempts else "N/A"
+        yield (f"{name:<8} attempts={attempts:02d} success={success:02d} "
+               f"timeout={timeouts:02d} error={errors} time_error={time_errors} rate={rate}")
 
 
 def check(binary, fault, at, rounds, sent, reads, elapsed, error="", *,
@@ -48,9 +68,10 @@ def check(binary, fault, at, rounds, sent, reads, elapsed, error="", *,
         times = samples.get(n, (start + 100, start + 200, start + 300))
         expected.append(expected_row(n, times, values))
     if rounds == 10:
-        for name, values in zip(("status", "position", "speed"), zip(*measurements)):
+        for name, values in zip(NAMES, zip(*measurements)):
             expected.append(expected_stats(name, values))
-    commands = ["3a", "36", "35"] * 10
+    commands = COMMANDS * 10
+    expected.extend(expected_queries(commands[:sent], fault, at))
     trace = (["fixture: open"] +
              [f"fixture: tx=80000100/2/{cmd}6b" for cmd in commands[:sent]] +
              [f"fixture: sent={sent} reads={reads} elapsed={elapsed}"])
@@ -75,6 +96,10 @@ def check(binary, fault, at, rounds, sent, reads, elapsed, error="", *,
         errors = []
         if error:
             errors = [error, f"round {rounds + 1} motor query error(0x{commands[at - 1]})!"]
+        elif fault in ("internal_clock", "wait_clock", "poll_failure"):
+            prefix = "poll" if fault == "poll_failure" else "clock_gettime"
+            assert len(diagnostics) >= 2 and diagnostics[-2].startswith(prefix + ":"), (label, p)
+            errors = [diagnostics[-2], f"round {rounds + 1} motor query error(0x{commands[at - 1]})!"]
         elif fault == "negative_rtt":
             errors = ["round 5 invalid timestamp after 0x36: elapsed = 4099.000 ms, rtt = -1.000 ms"]
         # Line numbers and strerror() text vary by build and platform.
@@ -170,4 +195,12 @@ if __name__ == "__main__":
           samples={n: tuple((n - 1) * 1000 + t for t in (100.0014, 200.0014, 300.0014))
                    for n in range(1, 5)},
           rtts={n: (100.0014, 100, 100) for n in range(1, 5)})
+
+    # Failure in round 3 exercises 2/3 = 66.67%. Both poll failure paths
+    # and both internal deadline clocks must count as query errors.
+    check(binary, "silent", 8, 2, 8, 7, 2600, "Timeout!")
+    check(binary, "poll_error", 14, 4, 14, 13, 4200, "CAN poll error: 0x8")
+    check(binary, "poll_failure", 14, 4, 14, 13, 4200)
+    for fault in ("internal_clock", "wait_clock"):
+        check(binary, fault, 14, 4, 14, 13, 4100)
     print(f"{binary}: OK (default + --debug)")

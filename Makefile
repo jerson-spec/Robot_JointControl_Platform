@@ -38,13 +38,14 @@ $(QUERY_BINS): $(BUILD_DIR)/%: tests/%.c $(CAN_SRC) $(CAN_HDR) $(QUERY_SRC) $(QU
 # Ubuntu 本机回归测试，替换 CAN 收发、poll 和时钟，不使用板端工具链。
 HOSTCC ?= cc
 HOST_DIR := $(BUILD_DIR)/host
-HOST_QUERIES := $(addprefix $(HOST_DIR)/,$(QUERIES))
+HOST_QUERIES := $(addprefix $(HOST_DIR)/,$(QUERIES) test_query_results)
 HOST_PARSERS := $(addprefix $(HOST_DIR)/,test_motor_position_parse test_motor_speed_parse)
 
 check: $(HOST_PARSERS) $(HOST_QUERIES)
 	$(HOST_DIR)/test_motor_position_parse
 	$(HOST_DIR)/test_motor_speed_parse
 	python3 tests/check_queries.py $(addprefix $(HOST_DIR)/,$(SINGLE_QUERIES))
+	python3 tests/check_query_results.py $(HOST_DIR)/test_query_results
 	python3 tests/check_feedback.py $(HOST_DIR)/test_motor_feedback
 
 $(HOST_PARSERS): $(HOST_DIR)/%: tests/%.c src/motor_protocol.c include/motor_protocol.h src/motor_log.c include/motor_log.h | $(HOST_DIR)
@@ -53,7 +54,10 @@ $(HOST_PARSERS): $(HOST_DIR)/%: tests/%.c src/motor_protocol.c include/motor_pro
 $(HOST_QUERIES): $(HOST_DIR)/%: tests/%.c tests/query_fixture.c $(CAN_HDR) $(QUERY_SRC) $(QUERY_HDR) | $(HOST_DIR)
 	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g \
 	    -Dpoll=query_test_poll -Dclock_gettime=query_test_clock \
-	    -Dclock_nanosleep=query_test_sleep -o $@ $(filter %.c,$^)
+	    -Dclock_nanosleep=query_test_sleep -o $@ $< tests/query_fixture.c $(QUERY_SRC)
+
+# 测试入口已包含采集源码，仅跟踪其变更，避免重复编译 main。
+$(HOST_DIR)/test_query_results: tests/test_motor_feedback.c
 
 $(HOST_DIR):
 	mkdir -p $@
