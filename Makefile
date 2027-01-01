@@ -38,7 +38,7 @@ $(QUERY_BINS): $(BUILD_DIR)/%: tests/%.c $(CAN_SRC) $(CAN_HDR) $(QUERY_SRC) $(QU
 # Ubuntu 本机回归测试，替换 CAN 收发、poll 和时钟，不使用板端工具链。
 HOSTCC ?= cc
 HOST_DIR := $(BUILD_DIR)/host
-HOST_QUERIES := $(addprefix $(HOST_DIR)/,$(QUERIES) test_query_results)
+HOST_QUERIES := $(addprefix $(HOST_DIR)/,$(QUERIES) test_query_results test_late_reply)
 HOST_PARSERS := $(addprefix $(HOST_DIR)/,test_motor_position_parse test_motor_speed_parse)
 
 check: $(HOST_PARSERS) $(HOST_QUERIES)
@@ -47,6 +47,7 @@ check: $(HOST_PARSERS) $(HOST_QUERIES)
 	python3 tests/check_queries.py $(addprefix $(HOST_DIR)/,$(SINGLE_QUERIES))
 	python3 tests/check_query_results.py $(HOST_DIR)/test_query_results
 	python3 tests/check_feedback.py $(HOST_DIR)/test_motor_feedback
+	python3 tests/check_late_reply.py $(HOST_DIR)/test_late_reply
 
 $(HOST_PARSERS): $(HOST_DIR)/%: tests/%.c src/motor_protocol.c include/motor_protocol.h src/motor_log.c include/motor_log.h | $(HOST_DIR)
 	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g -o $@ $(filter %.c,$^)

@@ -4,7 +4,7 @@
 
 | 命令 | 作用 | 是否连接开发板 |
 | --- | --- | --- |
-| `bash scripts/build.sh host` | 配置 `build-host/`，编译并运行五项 CTest。省略参数时默认执行此项 | 否 |
+| `bash scripts/build.sh host` | 配置 `build-host/`，编译并运行六项 CTest。省略参数时默认执行此项 | 否 |
 | `bash scripts/build.sh arm` | 交叉编译到 `build-arm/`，检查 SocketCAN 源文件和六个 ELF，生成校验清单 | 否 |
 | `bash scripts/build.sh all` | 先跑本机测试，成功后才执行交叉编译 | 否 |
 | `bash scripts/deploy.sh --dry-run` | 检查本地产物、源码与清单，输出计划部署的文件及目录 | 否 |
@@ -13,6 +13,12 @@
 脚本使用已有的 [CMake 目标](../CMakeLists.txt)。Ubuntu 端另需 `file` 和 `sha256sum`，实际部署还需 `adb`。本机测试需要 Python 3.7 或更高版本。只用 `build.sh host` 时无需配置 RK3588 工具链。
 
 ## 连续反馈采集的验收进度
+
+### 迟到帧离线复现
+
+Ubuntu 离线验收通过。`bash scripts/build.sh host` 通过 CTest 6/6，在 `build-host/` 中运行 `ctest -V -R '^late_reply$'`，两组 `control` 和两组 `STALE reply reproduced` 均报告 `OK`。两条命令退出码均为 0。
+
+[四组实验](m2_motor_query.md#同命令迟到帧离线复现)各覆盖默认和调试模式，保留原有 43 项返回值检查和 38 个反馈场景。Windows 兼容环境也通过 CTest 6/6。以上结果仅验证模拟收发和时钟下的行为，未连接硬件。
 
 ### 查询分类与通信统计版
 
@@ -91,7 +97,7 @@ bash scripts/build.sh host
 echo $?
 ```
 
-脚本会检查 `position_parse`、`speed_parse`、`query_results`、`query_regression` 和 `feedback_regression` 是否齐全。五项均应通过，退出码为 `0`。进入 `build-host/` 后可用 `ctest -V -R 'query_results|feedback_regression'` 查看[函数返回值和逐场景结果](m2_motor_query.md#查询结果分类与通信统计)。部署脚本不会读取模拟程序。
+脚本会检查 `position_parse`、`speed_parse`、`query_results`、`query_regression`、`feedback_regression` 和 `late_reply` 是否齐全。六项均应通过，退出码为 `0`。进入 `build-host/` 后可用 `ctest -V -R '^late_reply$'` 查看四组迟到帧对照，用 `ctest -V -R 'query_results|feedback_regression'` 查看[函数返回值和逐场景结果](m2_motor_query.md#查询结果分类与通信统计)。部署脚本不会读取模拟程序。
 
 加入转速查询前，Ubuntu 已通过 `host` 验收。另一次从 `scripts/` 执行 `./build.sh all` 时，两个测试也都通过，CTest 共耗时 0.17 s。随后 ARM 分支完成四个目标的链接，在检查第一个文件时遇到下述格式兼容问题。
 

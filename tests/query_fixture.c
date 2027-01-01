@@ -21,6 +21,60 @@ static const char *timer_case;
 static int fault_at, round_ready;
 static const char *fault;
 
+/* 迟到帧实验按到达顺序预排最多两帧。发送下一条请求不会清空队列。
+   [consumed, arrived) 可读，[arrived, scheduled) 尚未到达。 */
+static struct {
+    int at_ms;
+    const char *source;
+    struct can_frame frame;
+} replies[2];
+static int scheduled, arrived, consumed;
+
+static void schedule_reply(int at_ms, const char *source, struct can_frame frame)
+{
+    if (scheduled >= 2 || (scheduled && at_ms < replies[scheduled - 1].at_ms))
+        abort();
+    replies[scheduled].at_ms = at_ms;
+    replies[scheduled].source = source;
+    replies[scheduled].frame = frame;
+    ++scheduled;
+}
+
+static void setup_late_replies(const char *mode)
+{
+    const struct can_frame a = {
+        .can_id = CAN_EFF_FLAG | 0x100, .can_dlc = 7,
+        .data = {0x36, 0, 0, 0, 0, 10, 0x6b}
+    };
+    struct can_frame b = a;
+    b.data[5] = 20;
+    if (!mode)
+        abort();
+    if (strcmp(mode, "status") == 0) {
+        const struct can_frame status = {
+            .can_id = a.can_id, .can_dlc = 3, .data = {0x3a, 3, 0x6b}
+        };
+        schedule_reply(700, "status", status);
+    } else if (strcmp(mode, "before_send") == 0) {
+        schedule_reply(700, "A", a);
+    } else if (strcmp(mode, "after_send") == 0) {
+        schedule_reply(1050, "A", a);
+    } else if (strcmp(mode, "baseline") != 0) {
+        abort();
+    }
+    schedule_reply(1100, "B", b);
+}
+
+static void advance_to(int target_ms)
+{
+    while (arrived < scheduled && replies[arrived].at_ms <= target_ms) {
+        fprintf(stderr, "late: queued=%s at=%d\n",
+                replies[arrived].source, replies[arrived].at_ms);
+        ++arrived;
+    }
+    elapsed_ms = target_ms;
+}
+
 static int scenario(const char *name)
 {
     return current && strcmp(current, name) == 0;
@@ -37,6 +91,8 @@ int can_open(can_t *can)
 {
     can->fd = 42;
     current = getenv("QUERY_CASE");
+    if (scenario("late_reply"))
+        setup_late_replies(getenv("QUERY_FAULT"));
     feedback = scenario("feedback");
     timer_case = feedback ? getenv("QUERY_TIMER") : NULL;
     if (feedback) {
@@ -50,6 +106,12 @@ int can_open(can_t *can)
 
 void can_close(can_t *can)
 {
+    if (scenario("late_reply")) {
+        if (consumed == arrived)
+            fprintf(stderr, "late: pending=none\n");
+        for (int i = consumed; i < arrived; ++i)
+            fprintf(stderr, "late: pending=%s\n", replies[i].source);
+    }
     can->fd = -1;
     fprintf(stderr, "fixture: sent=%d reads=%d elapsed=%d\n", sends, reads, elapsed_ms);
 }
@@ -69,6 +131,8 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
     }
     fprintf(stderr, "fixture: tx=%08x/%u/%02x%02x\n", frame->can_id,
             (unsigned)frame->can_dlc, frame->data[0], frame->data[1]);
+    if (scenario("late_reply"))
+        fprintf(stderr, "late: send=%d\n", elapsed_ms);
     if (scenario("send_error")) {
         fprintf(stderr, "can write error\n");
         return -1;
@@ -167,7 +231,7 @@ int clock_nanosleep(int clock_id, int flags, const struct timespec *target,
         return EINTR;
     }
     if (goal > elapsed_ms)
-        elapsed_ms = goal;
+        advance_to(goal);
     if (timing("late_wakeup") && goal == 1000)
         elapsed_ms += 17;
     round_ready = 1;
@@ -179,6 +243,17 @@ int poll(struct pollfd *fds, nfds_t count, int timeout)
     if (++polls > 20 || count != 1 || fds->fd != 42 || timeout <= 0)
         abort();
 
+    if (scenario("late_reply")) {
+        /* 队列非空时立即就绪，否则只推进到下一帧或本次等待结束。 */
+        if (consumed == arrived) {
+            int until = elapsed_ms + timeout;
+            if (arrived < scheduled && replies[arrived].at_ms < until)
+                until = replies[arrived].at_ms;
+            advance_to(until);
+        }
+        fds->revents = consumed < arrived ? POLLIN : 0;
+        return fds->revents != 0;
+    }
     if (scenario("silent") || timeout < 100) {
         elapsed_ms += timeout;
         return 0;
@@ -204,6 +279,13 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
     ++reads;
     ++request_reads;
     clocks_after_rx = 0;
+    if (scenario("late_reply")) {
+        if (consumed >= arrived)
+            abort();
+        fprintf(stderr, "late: read=%s at=%d\n", replies[consumed].source, elapsed_ms);
+        *frame = replies[consumed++].frame;
+        return 0;
+    }
     if (scenario("read_error")) {
         fprintf(stderr, "can read error\n");
         return -1;
