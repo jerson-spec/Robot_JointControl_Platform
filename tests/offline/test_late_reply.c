@@ -41,7 +41,7 @@ int main(int argc, char **argv)
     const char *mode = getenv("QUERY_CASE");
     if (!mode || strcmp(mode, "late_reply") != 0 || !getenv("QUERY_FAULT") ||
         argc > 2 || (argc == 2 && strcmp(argv[1], "--debug") != 0)) {
-        fprintf(stderr, "Run via ctest -V -R late_reply or tests/check_late_reply.py\n");
+        fprintf(stderr, "Run via ctest -V -R late_reply or tests/scripts/check_late_reply.py\n");
         return 2;
     }
     motor_set_debug(argc == 2);

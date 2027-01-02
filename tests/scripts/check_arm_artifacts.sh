@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 回放不同版本 file 的输出，无需工具链、开发板或真实 ARM 文件。
 set -euo pipefail
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 source scripts/arm_artifacts.sh
 
 # 用一个已有文件走完整清单流程，只替换 file 的识别结果。
-arm_dir=tests
+arm_dir=tests/board
 arm_bins=(test_can_send.c)
 file() { printf '%s\n' "$description"; }
 

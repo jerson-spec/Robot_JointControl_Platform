@@ -4,7 +4,7 @@
 
 ## 1. 本机离线回归
 
-需要 Bash、CMake 3.16+、C 编译器、Linux CAN 和 poll 头文件、Python 3.7+。本机构建目录 `build-host/` 链接 [模拟器](../tests/query_fixture.c)，无需连接 `can0`。
+需要 Bash、CMake 3.16+、C 编译器、Linux CAN 和 poll 头文件、Python 3.7+。本机构建目录 `build-host/` 链接 [模拟器](../tests/offline/query_fixture.c)，无需连接 `can0`。
 
 ```sh
 bash scripts/build.sh host
@@ -17,13 +17,13 @@ echo $?
 
 | 测试 | 检查内容 |
 | --- | --- |
-| `position_parse` | [离线样例](../tests/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
-| `speed_parse` | [转速解析测试](../tests/test_motor_speed_parse.c) 遍历两种符号和 0～5000 的全部幅值，检查 8 组非法输入及失败时的输出保护 |
-| `control_regression` | [控制回归](../tests/check_control.py) 核对使能、失能、停止及相对位置的完整帧、发送顺序、确认、拒绝、干扰、超时和收发错误。测试入口只链接本机模拟器 |
-| `query_results` | [返回值检查](../tests/check_query_results.py) 通过[本机专用入口](../tests/test_query_results.c) 对照公共查询、单次 CLI 辅助函数和带时间测量的查询，检查返回值、输出对象和收发次数 |
-| `query_regression` | [自动化脚本](../tests/check_queries.py) 逐一执行状态、位置和转速程序，覆盖错误帧恢复、超时和异常退出 |
-| `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对请求顺序、等待目标、时间戳、RTT 和三项通信统计，覆盖中断、错过周期、异常恢复和取时失败退出 |
-| `late_reply` | [迟到帧对照](../tests/check_late_reply.py) 使用[本机入口](../tests/test_late_reply.c)复用同一套接字，核对两次请求的返回值、帧来源和未读回复。通过表示当前行为与[复现记录](m2_motor_query.md#同命令迟到帧离线复现)一致 |
+| `position_parse` | [离线样例](../tests/offline/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
+| `speed_parse` | [转速解析测试](../tests/offline/test_motor_speed_parse.c) 遍历两种符号和 0～5000 的全部幅值，检查 8 组非法输入及失败时的输出保护 |
+| `control_regression` | [控制回归](../tests/scripts/check_control.py) 核对使能、失能、停止及相对位置的完整帧、发送顺序、确认、拒绝、干扰、超时和收发错误。测试入口只链接本机模拟器 |
+| `query_results` | [返回值检查](../tests/scripts/check_query_results.py) 通过[本机专用入口](../tests/offline/test_query_results.c) 对照公共查询、单次 CLI 辅助函数和带时间测量的查询，检查返回值、输出对象和收发次数 |
+| `query_regression` | [自动化脚本](../tests/scripts/check_queries.py) 逐一执行状态、位置和转速程序，覆盖错误帧恢复、超时和异常退出 |
+| `feedback_regression` | [连续采集回归](../tests/scripts/check_feedback.py) 核对请求顺序、等待目标、时间戳、RTT 和三项通信统计，覆盖中断、错过周期、异常恢复和取时失败退出 |
+| `late_reply` | [迟到帧对照](../tests/scripts/check_late_reply.py) 使用[本机入口](../tests/offline/test_late_reply.c)复用同一套接字，核对两次请求的返回值、帧来源和未读回复。通过表示当前行为与[复现记录](m2_motor_query.md#同命令迟到帧离线复现)一致 |
 
 ## 2. 交叉编译与部署预检
 
@@ -109,4 +109,4 @@ cmake --build build-arm --parallel
 
 </details>
 
-某些 Ubuntu 版本把带解释器的 PIE 可执行文件描述成 `shared object`。[产物检查](../scripts/arm_artifacts.sh) 兼容此格式，仍拒绝普通共享库和错误架构。可用 `bash tests/check_arm_artifacts.sh` 离线回放。清单失效时重新执行第 2 步。
+某些 Ubuntu 版本把带解释器的 PIE 可执行文件描述成 `shared object`。[产物检查](../scripts/arm_artifacts.sh) 兼容此格式，仍拒绝普通共享库和错误架构。可用 `bash tests/scripts/check_arm_artifacts.sh` 离线回放。清单失效时重新执行第 2 步。

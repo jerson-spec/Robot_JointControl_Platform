@@ -21,6 +21,6 @@ arm_snapshot() {
     done
     (cd "$arm_dir" && sha256sum "${arm_bins[@]}") || return 1
     sha256sum CMakeLists.txt cmake/rk3588-toolchain.cmake include/*.h src/*.c \
-        tests/motor_query_cli.{c,h} tests/test_can_{recv,send}.c \
-        tests/test_motor_{position,status,speed,feedback}.c
+        tests/board/motor_query_cli.{c,h} tests/board/test_can_{recv,send}.c \
+        tests/board/test_motor_{position,status,speed,feedback}.c
 }

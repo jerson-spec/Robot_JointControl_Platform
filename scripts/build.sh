@@ -38,7 +38,7 @@ build_arm() {
     cmake -S . -B "$arm_dir" -DCMAKE_BUILD_TYPE=RelWithDebInfo "${options[@]}"
     cmake --build "$arm_dir" --parallel
     if ! grep -Fq 'src/can.c' "$arm_dir/compile_commands.json" ||
-        grep -Fq 'tests/query_fixture.c' "$arm_dir/compile_commands.json"; then
+        grep -Eq 'tests/(offline|scripts)/' "$arm_dir/compile_commands.json"; then
         echo "Expected a real SocketCAN build in $arm_dir" >&2
         exit 1
     fi

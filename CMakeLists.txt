@@ -22,14 +22,14 @@ if(CMAKE_CROSSCOMPILING)
     add_library(can_transport STATIC src/can.c src/can_print.c)
     target_include_directories(can_transport PUBLIC include)
     foreach(tool IN ITEMS test_can_send test_can_recv)
-        add_executable(${tool} tests/${tool}.c)
+        add_executable(${tool} tests/board/${tool}.c)
         target_link_libraries(${tool} PRIVATE can_transport)
     endforeach()
 else()
     enable_testing()
     foreach(kind IN ITEMS position speed)
         set(parser_test test_motor_${kind}_parse)
-        add_executable(${parser_test} tests/${parser_test}.c)
+        add_executable(${parser_test} tests/offline/${parser_test}.c)
         target_link_libraries(${parser_test} PRIVATE motor_protocol)
         add_test(NAME ${kind}_parse COMMAND ${parser_test})
     endforeach()
@@ -45,7 +45,7 @@ else()
         return()
     endif()
     find_package(Python3 3.7 REQUIRED COMPONENTS Interpreter)
-    add_library(can_transport STATIC tests/query_fixture.c src/can_print.c)
+    add_library(can_transport STATIC tests/offline/query_fixture.c src/can_print.c)
     target_include_directories(can_transport PUBLIC include)
     target_compile_definitions(can_transport PUBLIC
         poll=query_test_poll clock_gettime=query_test_clock
@@ -60,36 +60,38 @@ target_link_libraries(motor_query PUBLIC motor_exchange)
 add_library(motor_control STATIC src/motor_control.c)
 target_link_libraries(motor_control PUBLIC motor_exchange)
 
-add_library(motor_query_cli STATIC tests/motor_query_cli.c)
+# 板端查询和采集入口在本机回归时也编译，复用同一份源码。
+add_library(motor_query_cli STATIC tests/board/motor_query_cli.c)
 target_link_libraries(motor_query_cli PUBLIC motor_query)
 
 foreach(tool IN ITEMS test_motor_status test_motor_position test_motor_speed test_motor_feedback)
-    add_executable(${tool} tests/${tool}.c)
+    add_executable(${tool} tests/board/${tool}.c)
     target_link_libraries(${tool} PRIVATE motor_query_cli)
 endforeach()
 
 if(NOT CMAKE_CROSSCOMPILING)
-    add_executable(test_motor_control tests/test_motor_control.c)
+    set(check_dir "${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts")
+    add_executable(test_motor_control tests/offline/test_motor_control.c)
     target_link_libraries(test_motor_control PRIVATE motor_control)
     add_test(NAME control_regression
-        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_control.py"
+        COMMAND Python3::Interpreter "${check_dir}/check_control.py"
                 $<TARGET_FILE:test_motor_control>)
-    add_executable(test_late_reply tests/test_late_reply.c)
+    add_executable(test_late_reply tests/offline/test_late_reply.c)
     target_link_libraries(test_late_reply PRIVATE motor_query)
     add_test(NAME late_reply
-        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_late_reply.py"
+        COMMAND Python3::Interpreter "${check_dir}/check_late_reply.py"
                 $<TARGET_FILE:test_late_reply>)
-    add_executable(test_query_results tests/test_query_results.c)
+    add_executable(test_query_results tests/offline/test_query_results.c)
     target_link_libraries(test_query_results PRIVATE motor_query_cli)
     add_test(NAME query_results
-        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_query_results.py"
+        COMMAND Python3::Interpreter "${check_dir}/check_query_results.py"
                 $<TARGET_FILE:test_query_results>)
     add_test(NAME query_regression
-        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_queries.py"
+        COMMAND Python3::Interpreter "${check_dir}/check_queries.py"
                 $<TARGET_FILE:test_motor_status>
                 $<TARGET_FILE:test_motor_position>
                 $<TARGET_FILE:test_motor_speed>)
     add_test(NAME feedback_regression
-        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_feedback.py"
+        COMMAND Python3::Interpreter "${check_dir}/check_feedback.py"
                 $<TARGET_FILE:test_motor_feedback>)
 endif()

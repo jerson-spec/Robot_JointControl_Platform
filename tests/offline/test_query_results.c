@@ -1,7 +1,7 @@
 /* 仅供本机回归。在独立测试程序里访问静态的 motor_query_timed()，
    保持采集程序的接口、退出码和板端构建不变。 */
 #define main feedback_cli_main
-#include "test_motor_feedback.c"
+#include "../board/test_motor_feedback.c"
 #undef main
 
 int main(int argc, char **argv)

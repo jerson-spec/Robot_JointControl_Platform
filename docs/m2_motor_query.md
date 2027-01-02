@@ -8,16 +8,16 @@
 
 | 入口 | 请求 | 真实静止回复 | 解码 |
 | --- | --- | --- | --- |
-| [状态](../tests/test_motor_status.c) | `3A 6B` | `3A 03 6B` | 状态字低四位依次为使能、到位、堵转、堵转保护。本次为 1、1、0、0 |
-| [位置](../tests/test_motor_position.c) | `36 6B` | `36 00 00 00 00 00 6B` | 符号后接 4 字节大端幅值，每单位 0.1° |
-| [转速](../tests/test_motor_speed.c) | `35 6B` | `35 00 00 00 6B` | 符号后接 2 字节大端幅值，每单位 0.1 rpm，允许至 `0x1388` |
+| [状态](../tests/board/test_motor_status.c) | `3A 6B` | `3A 03 6B` | 状态字低四位依次为使能、到位、堵转、堵转保护。本次为 1、1、0、0 |
+| [位置](../tests/board/test_motor_position.c) | `36 6B` | `36 00 00 00 00 00 6B` | 符号后接 4 字节大端幅值，每单位 0.1° |
+| [转速](../tests/board/test_motor_speed.c) | `35 6B` | `35 00 00 00 6B` | 符号后接 2 字节大端幅值，每单位 0.1 rpm，允许至 `0x1388` |
 
 位置和转速的符号字节 `00/01` 表示正/负。幅值为零时，`-0.0°` 与零相等。真实运动中的非零反馈尚待验证。
 
 ### 从发送到解析
 
-1. [位置命令](../tests/test_motor_position.c) 提供功能码 `MOTOR_POSITION`、[公共解析回调](../src/motor_query.c) `position_reply` 和接收结果的 `double` 变量。
-2. [run_motor_query](../tests/motor_query_cli.c) 先检查命令行，再打开 CAN 设备。`100 1` 表示扩展 ID `0x100`。非法 ID 或帧类型直接返回失败，不打开设备。
+1. [位置命令](../tests/board/test_motor_position.c) 提供功能码 `MOTOR_POSITION`、[公共解析回调](../src/motor_query.c) `position_reply` 和接收结果的 `double` 变量。
+2. [run_motor_query](../tests/board/motor_query_cli.c) 先检查命令行，再打开 CAN 设备。`100 1` 表示扩展 ID `0x100`。非法 ID 或帧类型直接返回失败，不打开设备。
 3. [motor_query](../src/motor_query.c) 构造 `36 6B`，交给 [motor_exchange](../src/motor_exchange.c) 发送一次。从发送成功开始，用单调时钟计算 500 ms 后的截止时间。每轮只把剩余时间向上取整为整数毫秒传给 `poll`。信号中断或等待返回 0 时重新核对时间。
 4. [can_recv_frame](../src/can.c) 只负责收帧。启用 `--debug` 时，查询循环在筛选前调用 [can_print_frame](../src/can_print.c) 显示原始帧。查询函数先比较包含帧类型标志的完整 CAN ID。匹配后把 `rx.data` 和 `rx.can_dlc` 交给回调。固定数组的容量不参与协议长度判断。
 5. 回调调用 [parse_motor_position](../src/motor_protocol.c)。无效帧返回 `-1`，查询继续等待，有效帧返回 `0` 并写入角度。查询结束后命令行辅助函数关闭设备，入口程序只在成功时打印一次角度。
@@ -28,13 +28,13 @@
 
 ## 连续反馈采集
 
-[采集程序](../tests/test_motor_feedback.c) 独占一个套接字，按 `3A → 36 → 35` 串行查询。用 `CLOCK_MONOTONIC` 和 `TIMER_ABSTIME` 按 1 Hz 调度 10 轮，首轮立即执行。等待被中断时沿用原目标，跳过已过期的计划时刻，不突发补发。
+[采集程序](../tests/board/test_motor_feedback.c) 独占一个套接字，按 `3A → 36 → 35` 串行查询。用 `CLOCK_MONOTONIC` 和 `TIMER_ABSTIME` 按 1 Hz 调度 10 轮，首轮立即执行。等待被中断时沿用原目标，跳过已过期的计划时刻，不突发补发。
 
 每项的完成时间戳为 `end - t0`，应用层 RTT 为 `end - start`。前者相对于采集起点，后者包含发送、等待、解析及可能的调试开销。三个读数并非同时采样。单次查询的 500 ms 预算从发送成功后开始，不能直接用进程运行时间代替。
 
 ### 查询结果分类与通信统计
 
-[公共查询](../src/motor_query.c)只在剩余预算耗尽时返回 -2。错误 ID、拒帧、轮询中断和空返回继续共用原截止时间。其他查询错误包括参数、发送、读取、轮询及查询内部取时失败，不能都归因于总线故障。[采集层](../tests/test_motor_feedback.c)原样传递查询错误，并单独标记测量异常。
+[公共查询](../src/motor_query.c)只在剩余预算耗尽时返回 -2。错误 ID、拒帧、轮询中断和空返回继续共用原截止时间。其他查询错误包括参数、发送、读取、轮询及查询内部取时失败，不能都归因于总线故障。[采集层](../tests/board/test_motor_feedback.c)原样传递查询错误，并单独标记测量异常。
 
 | `motor_query_timed()` 返回值 | 发生阶段 | 该命令增加的计数 |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ position attempts=05 success=04 timeout=01 error=0 time_error=0 rate=80.00%
 speed    attempts=04 success=04 timeout=00 error=0 time_error=0 rate=100.00%
 ```
 
-[返回值测试](../tests/check_query_results.py) 直接核对函数返回值和输出对象，进程退出码只区分成功与失败。[反馈测试](../tests/check_feedback.py) 同时覆盖默认和调试模式。模拟正常回复耗时 100 ms，10 轮结束于 9300 ms。
+[返回值测试](../tests/scripts/check_query_results.py) 直接核对函数返回值和输出对象，进程退出码只区分成功与失败。[反馈测试](../tests/scripts/check_feedback.py) 同时覆盖默认和调试模式。模拟正常回复耗时 100 ms，10 轮结束于 9300 ms。
 
 ## RK3588 在线汇总实测
 
@@ -197,7 +197,7 @@ M1 的 PC 双向测试单独进行，仅接开发板与 USB-CAN 适配器，两�
 
 ## 同命令迟到帧离线复现
 
-**Ubuntu 和 Windows 均已离线复现，CTest 6/6 通过。** [独立测试入口](../tests/test_late_reply.c)在第一次超时后特意继续查询，正式采集程序仍然失败即退出。本实验验证复用套接字时的回复归属风险。所有时间和读数均来自模拟器，不能据此推算真实电机的迟到概率。
+**Ubuntu 和 Windows 均已离线复现，CTest 6/6 通过。** [独立测试入口](../tests/offline/test_late_reply.c)在第一次超时后特意继续查询，正式采集程序仍然失败即退出。本实验验证复用套接字时的回复归属风险。所有时间和读数均来自模拟器，不能据此推算真实电机的迟到概率。
 
 每组在同一模拟套接字上调用两次真实的 `motor_query()`。两次均用扩展 ID `0x100`，各发送一次 `36 6B`。A 在 0 ms 发出，500 ms 时返回 -2，输出变量保留初值。B 在 1000 ms 发出，其回复在 1100 ms 到达。B 返回后继续推进模拟时钟至 1200 ms 再检查队列，避免将尚未到达的帧记成已经积压的帧。
 
@@ -208,7 +208,7 @@ M1 的 PC 双向测试单独进行，仅接开发板与 USB-CAN 适配器，两�
 | `before_send` | 700 ms 入队 A 的回复 | 1000 ms | 0，1.0°（A） | B |
 | `after_send` | 1050 ms 入队 A 的回复 | 1050 ms | 0，1.0°（A） | B |
 
-[模拟器](../tests/query_fixture.c)预排独立的收帧事件，来源标记只写入测试日志。A 的位置回复为 `36 00 00 00 00 0A 6B`，B 为 `36 00 00 00 00 14 6B`。两帧都符合位置协议，报文没有可供程序比对的事务编号。[检查脚本](../tests/check_late_reply.py)分别运行默认和调试模式，核对收发顺序、时刻、返回值、输出变量、队列余量及调试模式下的原始帧。
+[模拟器](../tests/offline/query_fixture.c)预排独立的收帧事件，来源标记只写入测试日志。A 的位置回复为 `36 00 00 00 00 0A 6B`，B 为 `36 00 00 00 00 14 6B`。两帧都符合位置协议，报文没有可供程序比对的事务编号。[检查脚本](../tests/scripts/check_late_reply.py)分别运行默认和调试模式，核对收发顺序、时刻、返回值、输出变量、队列余量及调试模式下的原始帧。
 
 在 Ubuntu 的 `build-host/` 运行 `ctest -V -R '^late_reply$'`。两组 `control` 和两组 `STALE reply reproduced` 均通过。查询返回 0 或耗时很短，仍不能证明回复属于本次请求。
 

@@ -35,5 +35,6 @@ Y57 采用 57-76 长款电机（2 N·m），X 固件，地址 1，扩展 ID `0x1
 
 - [SocketCAN 收发](src/can.c) 与 [帧打印](src/can_print.c) 负责设备和原始帧。
 - [只读查询](src/motor_query.c) 和 [电机控制](src/motor_control.c) 共用 [收发逻辑](src/motor_exchange.c)，末帧写入后等待应答最多 500 ms。[协议解析](src/motor_protocol.c) 校验和换算反馈。
-- [单次命令入口](tests/motor_query_cli.c) 管理参数与设备，[连续采集](tests/test_motor_feedback.c) 管理调度、计时和统计。
-- [本机模拟器](tests/query_fixture.c) 替换收发与时钟，仅用于离线测试。
+- [单次命令入口](tests/board/motor_query_cli.c) 管理参数与设备，[连续采集](tests/board/test_motor_feedback.c) 管理调度、计时和统计。
+- [离线入口和模拟器](tests/offline/) 只用于本机。板端入口在 [tests/board/](tests/board/)，其中查询与采集程序也会在本机链接模拟器参加回归。
+- [回归脚本](tests/scripts/) 负责检查结果与产物，构建和部署命令仍在 [scripts/](scripts/)。
