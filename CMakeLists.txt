@@ -52,9 +52,13 @@ else()
         clock_nanosleep=query_test_sleep)
 endif()
 
-# 本机和板端编译同一套查询逻辑，收发实现由上面的构建分支决定。
+# 查询和控制共用单帧收发逻辑。模拟器只在本机构建中链接。
+add_library(motor_exchange STATIC src/motor_exchange.c)
+target_link_libraries(motor_exchange PUBLIC motor_protocol can_transport)
 add_library(motor_query STATIC src/motor_query.c)
-target_link_libraries(motor_query PUBLIC motor_protocol can_transport)
+target_link_libraries(motor_query PUBLIC motor_exchange)
+add_library(motor_control STATIC src/motor_control.c)
+target_link_libraries(motor_control PUBLIC motor_exchange)
 
 add_library(motor_query_cli STATIC tests/motor_query_cli.c)
 target_link_libraries(motor_query_cli PUBLIC motor_query)
@@ -65,6 +69,11 @@ foreach(tool IN ITEMS test_motor_status test_motor_position test_motor_speed tes
 endforeach()
 
 if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(test_motor_control tests/test_motor_control.c)
+    target_link_libraries(test_motor_control PRIVATE motor_control)
+    add_test(NAME control_regression
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_control.py"
+                $<TARGET_FILE:test_motor_control>)
     add_executable(test_late_reply tests/test_late_reply.c)
     target_link_libraries(test_late_reply PRIVATE motor_query)
     add_test(NAME late_reply

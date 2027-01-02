@@ -17,8 +17,10 @@ CAN_HDR := include/can.h
 
 PRINT_SRC := src/can_print.c
 PRINT_HDR := include/can_print.h
-QUERY_SRC := $(PRINT_SRC) src/motor_log.c src/motor_query.c src/motor_protocol.c tests/motor_query_cli.c
-QUERY_HDR := $(PRINT_HDR) include/motor_log.h include/motor_query.h include/motor_protocol.h tests/motor_query_cli.h
+EXCHANGE_SRC := $(PRINT_SRC) src/motor_log.c src/motor_exchange.c
+EXCHANGE_HDR := $(PRINT_HDR) include/motor_log.h include/motor_exchange.h include/motor_protocol.h
+QUERY_SRC := $(EXCHANGE_SRC) src/motor_query.c src/motor_protocol.c tests/motor_query_cli.c
+QUERY_HDR := $(EXCHANGE_HDR) include/motor_query.h tests/motor_query_cli.h
 SINGLE_QUERIES := test_motor_status test_motor_position test_motor_speed
 QUERIES := $(SINGLE_QUERIES) test_motor_feedback
 QUERY_BINS := $(addprefix $(BUILD_DIR)/,$(QUERIES))
@@ -41,21 +43,27 @@ HOST_DIR := $(BUILD_DIR)/host
 HOST_QUERIES := $(addprefix $(HOST_DIR)/,$(QUERIES) test_query_results test_late_reply)
 HOST_PARSERS := $(addprefix $(HOST_DIR)/,test_motor_position_parse test_motor_speed_parse)
 
-check: $(HOST_PARSERS) $(HOST_QUERIES)
+check: $(HOST_PARSERS) $(HOST_QUERIES) $(HOST_DIR)/test_motor_control
 	$(HOST_DIR)/test_motor_position_parse
 	$(HOST_DIR)/test_motor_speed_parse
 	python3 tests/check_queries.py $(addprefix $(HOST_DIR)/,$(SINGLE_QUERIES))
 	python3 tests/check_query_results.py $(HOST_DIR)/test_query_results
 	python3 tests/check_feedback.py $(HOST_DIR)/test_motor_feedback
 	python3 tests/check_late_reply.py $(HOST_DIR)/test_late_reply
+	python3 tests/check_control.py $(HOST_DIR)/test_motor_control
 
 $(HOST_PARSERS): $(HOST_DIR)/%: tests/%.c src/motor_protocol.c include/motor_protocol.h src/motor_log.c include/motor_log.h | $(HOST_DIR)
 	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g -o $@ $(filter %.c,$^)
 
+FIXTURE_FLAGS := -Iinclude -Wall -Wextra -Wshadow -g -Dpoll=query_test_poll \
+                 -Dclock_gettime=query_test_clock -Dclock_nanosleep=query_test_sleep
+
+$(HOST_DIR)/test_motor_control: tests/test_motor_control.c src/motor_control.c include/motor_control.h \
+        tests/query_fixture.c $(CAN_HDR) $(EXCHANGE_SRC) $(EXCHANGE_HDR) | $(HOST_DIR)
+	$(HOSTCC) $(FIXTURE_FLAGS) -o $@ $(filter %.c,$^)
+
 $(HOST_QUERIES): $(HOST_DIR)/%: tests/%.c tests/query_fixture.c $(CAN_HDR) $(QUERY_SRC) $(QUERY_HDR) | $(HOST_DIR)
-	$(HOSTCC) -Iinclude -Wall -Wextra -Wshadow -g \
-	    -Dpoll=query_test_poll -Dclock_gettime=query_test_clock \
-	    -Dclock_nanosleep=query_test_sleep -o $@ $< tests/query_fixture.c $(QUERY_SRC)
+	$(HOSTCC) $(FIXTURE_FLAGS) -o $@ $< tests/query_fixture.c $(QUERY_SRC)
 
 # 测试入口已包含采集源码，仅跟踪其变更，避免重复编译 main。
 $(HOST_DIR)/test_query_results: tests/test_motor_feedback.c

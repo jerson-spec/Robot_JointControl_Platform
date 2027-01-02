@@ -129,15 +129,19 @@ int can_send_frame(can_t *can, const struct can_frame *frame)
         round_ready = 0;
         current = fault_at == sends ? fault : NULL;
     }
-    fprintf(stderr, "fixture: tx=%08x/%u/%02x%02x\n", frame->can_id,
-            (unsigned)frame->can_dlc, frame->data[0], frame->data[1]);
+    fprintf(stderr, "fixture: tx=%08x/%u/", frame->can_id, (unsigned)frame->can_dlc);
+    for (size_t i = 0; i < frame->can_dlc && i < sizeof(frame->data); ++i)
+        fprintf(stderr, "%02x", frame->data[i]);
+    fputc('\n', stderr);
     if (scenario("late_reply"))
         fprintf(stderr, "late: send=%d\n", elapsed_ms);
-    if (scenario("send_error")) {
+    if (scenario("send_error") || (scenario("second_send_error") && sends == 2)) {
         fprintf(stderr, "can write error\n");
         return -1;
     }
     if (scenario("send_delay"))
+        elapsed_ms += 5;
+    if (scenario("delayed_silent") && sends == 2)
         elapsed_ms += 5;
     return 0;
 }
@@ -240,6 +244,9 @@ int clock_nanosleep(int clock_id, int flags, const struct timespec *target,
 
 int poll(struct pollfd *fds, nfds_t count, int timeout)
 {
+    /* FD 必须发完两包再等应答。 */
+    if (request.data[0] == 0xfd && sends != 2)
+        abort();
     if (++polls > 20 || count != 1 || fds->fd != 42 || timeout <= 0)
         abort();
 
@@ -254,7 +261,7 @@ int poll(struct pollfd *fds, nfds_t count, int timeout)
         fds->revents = consumed < arrived ? POLLIN : 0;
         return fds->revents != 0;
     }
-    if (scenario("silent") || timeout < 100) {
+    if (scenario("silent") || scenario("delayed_silent") || timeout < 100) {
         elapsed_ms += timeout;
         return 0;
     }
@@ -304,9 +311,22 @@ int can_recv_frame(can_t *can, struct can_frame *frame)
     case 0x3a: *frame = status; break;
     case 0x36: *frame = position; break;
     case 0x35: *frame = speed; break;
+    case 0xf3:
+    case 0xfd:
+    case 0xfe:
+        *frame = (struct can_frame){.can_dlc = 3, .data = {request.data[0], 0x02, 0x6b}};
+        if (scenario("reject_e2"))
+            frame->data[1] = 0xe2;
+        if (scenario("reject_ee"))
+            frame->data[1] = 0xee;
+        if (scenario("unexpected_code"))
+            frame->data[1] = 0x9f;
+        break;
     default: return -1;
     }
     frame->can_id = request.can_id;
+    if (request.data[0] == 0xfd)
+        frame->can_id &= ~0xffU;  /* 模拟整条指令在包号 0 上应答。 */
     if (feedback) {
         /* 第 n 轮的状态字为 n，角度为 n°，转速为 -2n rpm，便于查出旧值复用。 */
         int round_no = (sends - 1) / 3 + 1;

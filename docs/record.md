@@ -712,4 +712,50 @@
   test(communication): reproduce stale CAN replies after query timeouts
   ```
 
+  ```
+  tag: m2.3-communication-reliability
+  ```
+
   
+
+#  [ Add motor control commands and multi-frame CAN support ]——27_01_02
+
+- 首先是要实现电机的使能，失能（F3）（5.3.2 51 页）、立即停止（FE）（5.3.15 61 页），这一块先查阅手册了解具体发送命令、预期接收命令，之后写代码实现。这一部分代码与之前的“查询”有诸多重复之处，例如构造 can 结构体，id、发送、接收等，区别就在于解析和返回数据的处理这些地方，于是想到代码复用：把 motor_query 函数里的“判断参数、发送、poll、接收”等公共逻辑部分进一步抽成一个函数 motor_exchange ，把他放到 `motor_exchange.c/h`里供这里的 motor_query 调用（从而对我们之前已经完成的“查询”的功能没有半分影响，除了改一下 Makefile，CMakelists ，多一层包含关系之外），又可以供我们新增的 `motor_control.c/h`电机控制模块文件调用，这样我们的电机控制模块里只需要1. 构造要发送的包、2. 调用”发送、接收“的公共模块、3. 判断返回结果 即可，之后 ai 修改 `test_motor_control.c `、`check_control.py`测试文件和脚本离线验证程序在不同情况下的返回值是否符合程序设计预期，以及修改了 `query_fixture.c` 给测试环境引入一些新的处理情况（reject_e2、reject_ee、unexpected_code）；
+
+- 之后实现简单的运动控制： X 固件的“梯形曲线加减速位置模式控制”（FD）(5.3.10 56页)，与上面的步骤大同小异，最主要的区别在于这要分两包发送：
+
+  <img src="./pic/Trapezoidal_Curve_Control.png" alt="Trapezoidal_Curve_Contro" style="zoom:80%;" />
+
+  于是先实现“待发送两包”的部分：
+
+  | 下标 | `tx[0].data`        | `tx[1].data`       |
+  | ---- | ------------------- | ------------------ |
+  | 0    | `0xFD`              | `0xFD`             |
+  | 1    | direction           | angle 第 31～24 位 |
+  | 2    | acceleration 高字节 | angle 第 23～16 位 |
+  | 3    | acceleration 低字节 | angle 第 15～8 位  |
+  | 4    | deceleration 高字节 | angle 第 7～0 位   |
+  | 5    | deceleration 低字节 | `0x02`             |
+  | 6    | max_speed 高字节    | `0x00`             |
+  | 7    | max_speed 低字节    | `MOTOR_CHECK_BYTE` |
+
+  （“运动模式”的 02 表示相对当前实时位置进行相对位置运动、“同步模式”的 00 表示立即执行 ）
+
+  实现完就到了“调用公共模块”的阶段，这里必须要是“发两次一帧、等待接收一次回复”而不能是简单的“发一帧，等待一次回复、再发一帧，等待一次回复”，为了实现这点，即要在 motor_exchange 这个公共模块中做一定的修改： poll 之前利用 for 循环根据我们需要发包的个数选择调用几次 can_send_frame（这里我们设置成调用两次），之后还像之前一样的 poll、等待接收回复、返回结果；
+
+  这里注意由于“查询”这一块 motor_query 里我们调用了 `motor_exchange(can, &tx, parse_reply, result)`，为了兼容这里的接口，我们在他原来实现的基础上作上面所述的修改后给他换一个名字，改造成一个新的 `motor_exchange_frames(can, tx, count, parse_control_reply, &reply)`（多了一个 count 参数表示发几包）函数，同时为了保留 motor_exchange 这个壳，新建一个 `motor_exchange(can, &tx, parse_reply, result)`函数里面包住`motor_exchange_frames(can, tx, 1, parse_reply, result);`的实现，这样即能实现兼容了（兼容之前的“查询”功能和这里的“发送多包”需求）；
+
+  至于“返回结果的判断”这里，不需要担心第二包 id | 0x01 进入 send_control （封装“检查各项参数”、“调用公共模块”、“判断返回结果”各项操作的函数）后 id 检查不通过的问题，具体原因见 obsidian；
+
+  之后还像之前一样 ai 修改 `test_motor_control.c `、`check_control.py`测试文件和脚本离线验证程序在不同情况下的返回值是否符合程序设计预期，以及修改 `query_fixture.c` 给测试环境引入一些新的处理情况（second_send_error, delayed_slient）；
+
+  并未做实际上板上机实验，受限于尚未有“电机固定与轴端防护”，以及对急停、继电器的引入时机的考虑等，当前只有一个已安装 2 A 保险片作为供电保护；
+
+  code -> git:
+
+  ```
+  Add motor control commands and multi-frame CAN support
+  ```
+
+  
+

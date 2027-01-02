@@ -10,15 +10,16 @@
 bash scripts/build.sh host
 echo $?
 # 查看逐场景结果
-(cd build-host && ctest -V -R 'query_results|query_regression|feedback_regression|late_reply')
+(cd build-host && ctest -V -R 'query_results|query_regression|feedback_regression|late_reply|control_regression')
 ```
 
-[构建脚本](../scripts/build.sh) 先核对六项 CTest 是否齐全，全部通过应返回 0。缺少 Linux 头文件的非 Linux 主机可能仅构建两项解析测试。
+[构建脚本](../scripts/build.sh) 先核对七项 CTest 是否齐全，全部通过应返回 0。缺少 Linux 头文件的非 Linux 主机可能仅构建两项解析测试。
 
 | 测试 | 检查内容 |
 | --- | --- |
 | `position_parse` | [离线样例](../tests/test_motor_position_parse.c) 验证解析返回值和 `-29.1°` |
 | `speed_parse` | [转速解析测试](../tests/test_motor_speed_parse.c) 遍历两种符号和 0～5000 的全部幅值，检查 8 组非法输入及失败时的输出保护 |
+| `control_regression` | [控制回归](../tests/check_control.py) 核对使能、失能、停止及相对位置的完整帧、发送顺序、确认、拒绝、干扰、超时和收发错误。测试入口只链接本机模拟器 |
 | `query_results` | [返回值检查](../tests/check_query_results.py) 通过[本机专用入口](../tests/test_query_results.c) 对照公共查询、单次 CLI 辅助函数和带时间测量的查询，检查返回值、输出对象和收发次数 |
 | `query_regression` | [自动化脚本](../tests/check_queries.py) 逐一执行状态、位置和转速程序，覆盖错误帧恢复、超时和异常退出 |
 | `feedback_regression` | [连续采集回归](../tests/check_feedback.py) 核对请求顺序、等待目标、时间戳、RTT 和三项通信统计，覆盖中断、错过周期、异常恢复和取时失败退出 |
@@ -80,6 +81,8 @@ echo $?
 
 | 版本 | 已验证的范围 |
 | --- | --- |
+| M2.4.3 | Windows 兼容环境 CTest 7/7。模拟第二帧写入失败时返回 -6，不等应答也不重发。模拟第二帧写入耗时 5 ms 且无回复时，总计 505 ms 返回 -2。Ubuntu 和 Y57 控制实测待验证 |
+| M2.4.2 | Windows 兼容环境 CTest 7/7，含单帧控制 |
 | `04e046b` | Ubuntu 和 Windows 兼容环境 CTest 6/6。Ubuntu 的 host 与迟到帧专项命令均返回 0，含两组对照与两组误配复现 |
 | `01362e1` | Ubuntu CTest 5/5，43 项返回值检查、38 个反馈场景通过 |
 | `m2.2-feedback` | Ubuntu CTest 4/4，33 个反馈场景通过。六程序部署 SHA-256 校验 6/6，[板端静止 10 轮](m2_motor_query.md#rk3588-在线汇总实测) 有 3 行 RTT 汇总，尚无查询统计 |

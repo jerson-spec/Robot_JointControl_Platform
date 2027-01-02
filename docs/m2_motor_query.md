@@ -18,7 +18,7 @@
 
 1. [位置命令](../tests/test_motor_position.c) 提供功能码 `MOTOR_POSITION`、[公共解析回调](../src/motor_query.c) `position_reply` 和接收结果的 `double` 变量。
 2. [run_motor_query](../tests/motor_query_cli.c) 先检查命令行，再打开 CAN 设备。`100 1` 表示扩展 ID `0x100`。非法 ID 或帧类型直接返回失败，不打开设备。
-3. [motor_query](../src/motor_query.c) 发送一次 `36 6B`，从发送成功开始，用单调时钟计算 500 ms 后的截止时间。每轮只把剩余时间向上取整为整数毫秒传给 `poll`。信号中断或等待返回 0 时重新核对时间。
+3. [motor_query](../src/motor_query.c) 构造 `36 6B`，交给 [motor_exchange](../src/motor_exchange.c) 发送一次。从发送成功开始，用单调时钟计算 500 ms 后的截止时间。每轮只把剩余时间向上取整为整数毫秒传给 `poll`。信号中断或等待返回 0 时重新核对时间。
 4. [can_recv_frame](../src/can.c) 只负责收帧。启用 `--debug` 时，查询循环在筛选前调用 [can_print_frame](../src/can_print.c) 显示原始帧。查询函数先比较包含帧类型标志的完整 CAN ID。匹配后把 `rx.data` 和 `rx.can_dlc` 交给回调。固定数组的容量不参与协议长度判断。
 5. 回调调用 [parse_motor_position](../src/motor_protocol.c)。无效帧返回 `-1`，查询继续等待，有效帧返回 `0` 并写入角度。查询结束后命令行辅助函数关闭设备，入口程序只在成功时打印一次角度。
 

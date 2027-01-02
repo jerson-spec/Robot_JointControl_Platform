@@ -1,6 +1,6 @@
 # 机器人关节控制平台
 
-RK3588 通过 Linux SocketCAN 读取 Y57_V3.0 闭环步进电机的状态、位置和转速。**当前进入 M2.4，先核对 X 固件控制协议和现场条件。** RK3588 尚未自主控制电机运动。
+RK3588 通过 Linux SocketCAN 读取 Y57_V3.0 闭环步进电机的状态、位置和转速。[使能、失能、立即停止和双帧相对位置指令](docs/roadmap.md#当前任务) 已通过离线模拟。已核对 X 固件手册与驱动器菜单，现场条件待验收，RK3588 尚未自主控制电机运动。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |
@@ -17,7 +17,7 @@ RK3588 通过 Linux SocketCAN 读取 Y57_V3.0 闭环步进电机的状态、位�
 bash scripts/build.sh host
 ```
 
-预期 CTest 6/6 通过。其中 `late_reply` 成功表示复现了旧回复误配风险。正式采集仍在首次失败时退出。查看 [各测试的含义和版本范围](docs/automation.md#连续反馈采集的验收进度)。
+预期 CTest 7/7 通过。其中 `late_reply` 成功表示复现了旧回复误配风险。正式采集仍在首次失败时退出。查看 [各测试的含义和版本范围](docs/automation.md#连续反馈采集的验收进度)。
 
 ## 实机验证进度
 
@@ -34,6 +34,6 @@ Y57 采用 57-76 长款电机（2 N·m），X 固件，地址 1，扩展 ID `0x1
 ## 代码入口
 
 - [SocketCAN 收发](src/can.c) 与 [帧打印](src/can_print.c) 负责设备和原始帧。
-- [公共查询](src/motor_query.c) 管理一次发送和 500 ms 等待预算，[协议解析](src/motor_protocol.c) 校验和换算反馈。
+- [只读查询](src/motor_query.c) 和 [电机控制](src/motor_control.c) 共用 [收发逻辑](src/motor_exchange.c)，末帧写入后等待应答最多 500 ms。[协议解析](src/motor_protocol.c) 校验和换算反馈。
 - [单次命令入口](tests/motor_query_cli.c) 管理参数与设备，[连续采集](tests/test_motor_feedback.c) 管理调度、计时和统计。
 - [本机模拟器](tests/query_fixture.c) 替换收发与时钟，仅用于离线测试。

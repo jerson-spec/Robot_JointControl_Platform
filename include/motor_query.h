@@ -1,19 +1,13 @@
 #ifndef MOTOR_QUERY_H
 #define MOTOR_QUERY_H
 
-#include <stddef.h>
-#include <stdint.h>
-
-#include "can.h"
+#include "motor_exchange.h"
 
 enum motor_query_result {
 	MOTOR_QUERY_OK		=  0,
 	MOTOR_QUERY_ERROR 	= -1,
 	MOTOR_QUERY_TIMEOUT = -2,
 };
-
-/* 解析器返回 0 接受回复，失败时不得修改 result，查询将继续等待。 */
-typedef int (*motor_reply_fn)(const uint8_t *data, size_t len, void *result);
 
 /* 公共解析回调。result 分别指向 motor_status_t、double（°）、double（rpm）。 */
 int status_reply(const uint8_t *data, size_t len, void *result);
